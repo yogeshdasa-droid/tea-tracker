@@ -157,11 +157,22 @@ const floatHere = () => (sheet.open ? sheet : document.body).append($("#float"))
 // ---------- brewing timer ----------
 let timer = null, sound, hush = () => {};
 const wakeSound = () => { try { sound ||= new AudioContext(); sound.resume(); } catch {} }; // only allowed after a click
-function playSound() {
-  if (!sound) return;
-  hush(); hush = () => {};
-  const id = settings().sound;
-  if (window.BIRDS[id]) hush = window.birdSing(sound, id); else chime();
+const SOUND_NAMES = { random:"Surprise me with a bird", dawn:window.BIRDS.dawn.name, merle:window.BIRDS.merle.name, chime:"Simple chime" };
+const pickSound = () => { const id = settings().sound, birds = Object.keys(window.BIRDS); return id === "random" ? birds[Math.floor(Math.random() * birds.length)] : id; };
+const decoded = {}; // each recording is unpacked once
+const recording = id => decoded[id] ||= sound.decodeAudioData(Uint8Array.from(atob(window.BIRDS[id].mp3), c => c.charCodeAt(0)).buffer);
+let singing = false;
+const showSinging = on => { singing = on; const b = $("[data-listen]"); if (b) b.textContent = on ? "Stop" : "Listen"; };
+async function playSound(id) {
+  hush(); if (!sound) return;
+  if (!window.BIRDS[id]) return chime();
+  let stopped = false, node = null;
+  const stop = hush = () => { if (stopped) return; stopped = true; if (node) node.stop(); showSinging(false); };
+  showSinging(true);
+  try {
+    const buffer = await recording(id); if (stopped) return;
+    node = sound.createBufferSource(); node.buffer = buffer; node.connect(sound.destination); node.onended = stop; node.start();
+  } catch { delete decoded[id]; if (!stopped) { stop(); chime(); } }
 }
 function chime() {
   for (let i = 0; i < 3; i++) {
@@ -184,9 +195,9 @@ function tick() {
   }
   const text = done ? "Your tea is ready!" : clock; if ($("#clock").textContent !== text) $("#clock").textContent = text;
   document.title = done ? "Tea is ready!" : clock + " Tea Tracker";
-  if (done && timer.rings < 5 && Date.now() - timer.end >= timer.rings * 4000) {
-    if (!timer.rings) { if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
-    timer.rings++; playSound();
+  if (done && timer.rings < (timer.song in window.BIRDS ? 3 : 5) && Date.now() - timer.end >= timer.rings * (timer.song in window.BIRDS ? 18000 : 4000)) { // a bird sings for 15 seconds
+    if (!timer.rings) { timer.song = pickSound(); if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+    timer.rings++; playSound(timer.song);
   }
 }
 
@@ -207,7 +218,7 @@ const optionList = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v
 const hours = [["0", "any time"], ...[12,13,14,15,16,17,18,19,20,21].map(h => [h, h + ":00"])];
 const avoidBox = () => `<div class="rules small"><fieldset class="avoid"><legend class="soft">Leave out teas with:</legend>${Object.entries(AVOID).map(([k, v]) => `<label><input type="checkbox" data-avoid="${k}" ${settings().avoid.includes(k) ? "checked" : ""}>${v[0]}</label>`).join("")}</fieldset>
   <label class="soft">Suggest caffeine until <select data-until>${optionList(hours, settings().caffeineUntil)}</select></label>
-  <div class="row"><label class="soft">When the tea is ready, play <select data-sound>${optionList(TeaStore.SOUNDS.map(s => [s, window.BIRDS[s] ? window.BIRDS[s].name : "Simple chime"]), settings().sound)}</select></label><button class="btn small" data-listen>Listen</button></div>
+  <div class="row"><label class="soft">When the tea is ready, play <select data-sound>${optionList(TeaStore.SOUNDS.map(s => [s, SOUND_NAMES[s]]), settings().sound)}</select></label><button class="btn small" data-listen>${singing ? "Stop" : "Listen"}</button></div>
   ${isLate() ? `<p>It’s past your caffeine time, so those teas are left out. <button class="link" data-anyway>Show them anyway</button></p>` : ""}</div>`;
 const moodButtons = (current, all) => `<div class="moods">${all ? `<button class="wide" data-mood="" aria-pressed="${!current}">All mixes<span>Everything you can make</span></button>` : ""}${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" aria-pressed="${k === current}">${v[0]}<span>${v[1]}</span></button>`).join("")}</div>`;
 const stars = (n, attr) => `<div class="stars">${[1,2,3,4,5].map(i => `<button data-rate="${i}" ${attr} class="${i <= n ? "on" : ""}" aria-label="${i} out of 5" aria-pressed="${i === n}">★</button>`).join("")}</div>`;
@@ -355,7 +366,8 @@ function count() {
   main.innerHTML = `<div class="head"><div><h1>Count my teas</h1><p class="soft">For an open box, count what’s left as single bags. Type 0 if you ran out.</p><p id="sum"><b>${countHead()}</b></p></div>
     <div class="row"><button class="btn" data-export>Download backup</button><button class="btn" data-import>Load backup</button><input type="file" id="file" accept=".json,application/json" hidden></div></div>
   <div class="list">${shown().map(t => `<div class="item">${pic(t)}<div><span class="small soft">${esc(t.brand)}</span><h3>${esc(t.name)}</h3></div>${steppers(t)}<span class="total small left" data-total="${t.id}">${leftText(t)}</span></div>`).join("")}</div>
-  <p class="small soft gap">${where} Download a backup now and then.</p>${pc ? `<p class="small soft row gap"><span id="version">${versionText()}</span><button class="btn" data-check>Check for updates</button></p>` : ""}`;
+  <p class="small soft gap">${where} Download a backup now and then.</p>${pc ? `<p class="small soft row gap"><span id="version">${versionText()}</span><button class="btn" data-check>Check for updates</button></p>` : ""}
+  <p class="small soft gap">Bird recordings: “Réveil des oiseaux” by Joseph Sardin (CC0), and “Common Blackbird XC553259” by Marie-Lan Taÿ Pamart, shortened (CC BY-SA 4.0, creativecommons.org/licenses/by-sa/4.0). Both from Wikimedia Commons.</p>`;
 }
 function setCount(id, field, value) {
   const change = { counted:true, [field]:Math.min(999, Math.max(0, Math.floor(Number(value)) || 0)) }, s = { ...my(id), ...change };
@@ -479,7 +491,7 @@ document.addEventListener("click", async e => {
   else if ("brew" in d) drink(timer.ids, timer.mixName, timer.min);
   else if ("more" in d) { timer.end = Math.max(timer.end, Date.now()) + 60000; timer.rings = 0; hush(); tick(); }
   else if ("stop" in d) stopTimer();
-  else if ("listen" in d) { wakeSound(); playSound(); }
+  else if ("listen" in d) { if (singing) hush(); else { wakeSound(); playSound(pickSound()); } }
   else if ("another" in d) { choose(ui.pick); render(); focusOn(main, "[data-another]"); }
   else if ("anyway" in d) { caffeineAnyway = true; render(); }
   else if ("mood" in d) { if (ui.tab === "pick") { ui.pickMood = d.mood; ui.pick = null; } else { ui.mixMood = d.mood; ui.invented = null; } render(); focusOn(main, `[data-mood="${d.mood}"]`); }
@@ -542,7 +554,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.f) { ui[t.dataset.f] = t.value; results(); }
   else if (t.dataset.avoid) { const a = settings().avoid.filter(k => k !== t.dataset.avoid); put("settings", "main", { ...settings(), avoid:t.checked ? [...a, t.dataset.avoid] : a }); render(); focusOn(main, `[data-avoid="${t.dataset.avoid}"]`); }
   else if ("until" in t.dataset) { caffeineAnyway = false; put("settings", "main", { ...settings(), caffeineUntil:Number(t.value) }); render(); focusOn(main, "[data-until]"); }
-  else if ("sound" in t.dataset) { put("settings", "main", { ...settings(), sound:t.value }); wakeSound(); playSound(); }
+  else if ("sound" in t.dataset) { put("settings", "main", { ...settings(), sound:t.value }); wakeSound(); playSound(pickSound()); }
   else if (t.id === "best") { if (t.value === "" || t.validity.valid) { update(sheet.dataset.id, { best:t.value }); const s = sheet.querySelector(".soon"); if (s) s.textContent = bestText(BY[sheet.dataset.id]); } }
   else if (t.matches("input[data-field]")) t.value = my(t.dataset.id).counted ? my(t.dataset.id)[t.dataset.field] : "";
   else if (t.id === "photo" && t.files[0]) {

@@ -8,7 +8,7 @@ A Windows app to see the teas you have at home, pick one for the moment and mix 
 - **Diary:** what you drank and when
 - **Shopping:** favorites that run low add themselves
 - **Count:** full boxes and single bags
-- Best-before dates, a brewing timer with bird songs, your own teas and your own mixes
+- Best-before dates, a brewing timer with real birds singing, your own teas and your own mixes
 - **Phone:** use it on a phone on the same Wi-Fi, by scanning a code
 
 ## Install
@@ -31,4 +31,4 @@ The teas are in `data/teas.js`.
 
 ## Notes
 
-Uses described in the app are mostly traditional, not proven medicine, and the cautions are not a complete list. Product names and pictures belong to their brands. This is a personal hobby project and is not connected to any of them.
+Uses described in the app are mostly traditional, not proven medicine, and the cautions are not a complete list. Product names and pictures belong to their brands. The bird recordings are shortened versions of [Réveil des oiseaux](https://commons.wikimedia.org/wiki/File:R%C3%A9veil_des_oiseaux.ogg) by Joseph Sardin (CC0) and [Common Blackbird XC553259](https://commons.wikimedia.org/wiki/File:Turdus_merula_-_Common_Blackbird_XC553259.mp3) by Marie-Lan Taÿ Pamart ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); the shortened version has the same licence). This is a personal hobby project and is not connected to any of them.

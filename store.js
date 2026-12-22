@@ -12,7 +12,7 @@
   const TYPES = ["Green", "Black", "White", "Herbal", "Fruit", "Spice", "Cold brew", "Coffee"];
   const CAFFEINE = ["none", "trace", "low", "medium", "high"];
   const AVOID = ["caffeine", "liquorice", "chamomile", "hibiscus", "turmeric", "ashwagandha", "valerian"];
-  const SOUNDS = ["blackbird", "robin", "greattit", "nightingale", "cuckoo", "chime"]; // the birds are in data/birds.js
+  const SOUNDS = ["random", "dawn", "merle", "chime"]; // the birds are in data/birds.js
   const num = (v, max = 999) => Math.min(max, Math.max(0, Math.floor(Number(v)) || 0));
   const str = (v, max) => typeof v === "string" ? v.slice(0, max) : "";
   const list = (v, allowed) => Array.isArray(v) ? allowed.filter(x => v.includes(x)) : [];

@@ -264,7 +264,7 @@ window.TEAS = [
     about:"Deep red and tart like cranberry. Excellent iced with a little honey.", source:"label" },
   { id:"taylors-coffee-bags", brand:"Taylors of Harrogate", name:"Rich Italian Coffee Bags", type:"Coffee", have:"box", pack:10, caffeine:"high", solo:true,
     moods:{energy:3}, flavours:["roasted"], ingredients:["Arabica coffee (100%)"],
-    about:"Not a tea, but it was on the shelf. Roast 4 coffee in a bag.", source:"label" },
+    about:"Not a tea, but it was on the shelf. Roast 4 coffee in a bag.", brew:"Just-boiled water, 4 min, then squeeze the bag", source:"label" },
   { id:"london-nootropics-flow", brand:"London Nootropics", name:"Flow Coffee", type:"Coffee", have:"box", pack:12, caffeine:"high", solo:true,
     moods:{focus:3,energy:3}, flavours:["roasted"], ingredients:["Instant coffee with ground roasted coffee","Lion’s mane mushroom extract (about 250 mg)","Rhodiola rosea extract (about 83 mg)"],
     about:"The gold one. Instant coffee with lion’s mane and rhodiola, made for focus. The evidence for these extracts is still early.", brew:"Stir one sachet into a mug of hot water, black or with milk",
