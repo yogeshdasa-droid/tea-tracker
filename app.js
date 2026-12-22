@@ -169,6 +169,7 @@ const floatHere = () => (sheet.open ? sheet : document.body).append($("#float"))
 let timer = null, sound, hush = () => {};
 const wakeSound = () => { try { sound ||= new AudioContext(); sound.resume(); } catch {} }; // only allowed after a click
 const pickBird = () => { const birds = Object.keys(window.BIRDS); return birds[Math.floor(Math.random() * birds.length)]; };
+const SONG = 5; // seconds a bird sings, fading out at the end
 const decoded = {}; // each recording is unpacked once
 const recording = id => decoded[id] ||= sound.decodeAudioData(Uint8Array.from(atob(window.BIRDS[id].mp3), c => c.charCodeAt(0)).buffer);
 let singing = ""; // which bird
@@ -181,7 +182,8 @@ async function playSound(id) { // the chime is only for when a recording can't p
   showSinging(id);
   try {
     const buffer = await recording(id); if (stopped) return;
-    node = sound.createBufferSource(); node.buffer = buffer; node.connect(sound.destination); node.onended = stop; node.start();
+    node = sound.createBufferSource(); node.buffer = buffer; const fade = sound.createGain(), at = sound.currentTime; node.connect(fade); fade.connect(sound.destination);
+    fade.gain.setValueAtTime(1, at + SONG - .6); fade.gain.linearRampToValueAtTime(0, at + SONG); node.onended = stop; node.start(at, 0, SONG);
   } catch { delete decoded[id]; if (!stopped) { stop(); chime(); } }
 }
 function chime() {
@@ -205,7 +207,7 @@ function tick() {
   }
   const text = done ? "Your tea is ready!" : clock; if ($("#clock").textContent !== text) $("#clock").textContent = text;
   document.title = done ? "Tea is ready!" : clock + " Tea Tracker";
-  if (done && timer.rings < 3 && Date.now() - timer.end >= timer.rings * 18000) { // a bird sings for 15 seconds
+  if (done && timer.rings < 3 && Date.now() - timer.end >= timer.rings * 18000) { // up to three times
     if (!timer.rings) { timer.song = pickBird(); if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
     timer.rings++; playSound(timer.song);
   }
