@@ -1,4 +1,5 @@
 """Downloads the brand/shop product pictures into product-images/ (max 700 px).
+Pick boxes with English text, so they match the names in the app.
 Teas not listed here keep the picture cut from your own photos (images/).
 Add a line "tea-id": "picture address" and run again to fill a gap."""
 import io, json, sys, urllib.request
@@ -10,15 +11,15 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "product-images"
 G = "https://us-east-1-shared-usea1-02.graphassets.com/A2lCPH6tTelhrsostvMQpz/"
 URLS = {
- "pukka-night-time-apple-chai": "https://ec.nice-cdn.com/upload/image/product/large/default/pukka-organic-night-time-apple-chai-tea-36-g-3983894-en.jpg",
+ "pukka-night-time-apple-chai": "http://www.made-in-scandinavian.com/uploads/2/3/2/3/23232440/s328127075831127421_p6591_i11_w500.jpeg",
  "pukka-three-chamomile": "https://healf.com/cdn-cgi/image/width=1200,height=630,fit=pad,background=%23f6f6f6,gravity=auto,quality=85,format=auto,onerror=redirect/img/shopify/s/files/1/0405/7291/1765/files/Frame5520.png?v=1709821095",
- "yogi-christmas": G+"cmw9pqmd9e74y07k1r14pgp9e", "yogi-throat-comfort": "https://ec.nice-cdn.com/upload/image/product/large/default/yogi-tea-throat-comfort-3060-g-4016010-en.jpg",
- "yogi-breathe-deep": "https://ec.nice-cdn.com/upload/image/product/large/default/organic-breathe-deep-tea-17-paasar-2082502-en.jpg", "yogi-green-energy": G+"cmpmt7ve16l7o07k2ilc5wg4r",
- "yogi-ginger-orange": "https://ec.nice-cdn.com/upload/image/product/large/default/organic-ginger-orange-tea-with-vanilla-17-paasar-2082505-en.jpg", "yogi-mental-clarity": G+"cmp5waoedg8l607ik5o1ztzt3",
+ "yogi-christmas": G+"cmw9pqmd9e74y07k1r14pgp9e", "yogi-throat-comfort": "https://econaturalproducts.co.uk/cdn/shop/files/Organic_Throat_Comfort_Herbal_Tea_17_Bags.png?v=1779371486",
+ "yogi-breathe-deep": "https://www.realfoods.co.uk/ProductImagesID/1408611974_1.jpg", "yogi-green-energy": G+"cmpmt7ve16l7o07k2ilc5wg4r",
+ "yogi-ginger-orange": "https://www.realfoods.co.uk/ProductImagesID/21746_1.jpg", "yogi-mental-clarity": G+"cmp5waoedg8l607ik5o1ztzt3",
  "yogi-tulsi-relax": G+"cmp5w95ayfmx707k4zvj2jptz", "yogi-black-chai": G+"cmpfuxeuz8r0207jw8ed2okxi",
- "yogi-soul-balm": G+"cmp5wbqiof1ak07lffmrspbt0", "yogi-turmeric-chai": "https://www.miraherba.de/cdn/shop/files/product-15448370774340-padded.jpg?v=1787251188",
+ "yogi-soul-balm": G+"cmp5wbqiof1ak07lffmrspbt0", "yogi-turmeric-chai": "https://www.realfoods.co.uk/ProductImagesID/35311_1.jpg",
  "yogi-pumpkin-chai": G+"cma1s0swaxyrj07lawzuyxmm9",
- "yogi-rose": "https://ec.nice-cdn.com/upload/image/product/large/default/yogi-tea-organic-rose-34-g-4015980-en.jpg",
+ "yogi-rose": "https://www.realfoods.co.uk/ProductImagesID/1408611999_1.jpg",
  "clipper-after-dinner-mints": "https://shop.clipper-teas.com/cdn/shop/products/20-envs-After-Dinner-Mints-UK_1200x1200.jpg?v=1524572061",
  "clipper-cleanse": "https://shop.clipper-teas.com/cdn/shop/files/CLIP182_161216_1200x1200.jpg?v=1709553008",
  "clipper-restoring-roots": "https://cms.ecomstat.io/api/media/file/clipper-organic-ginger-turmeric-20s-600x600.png",
@@ -60,7 +61,6 @@ def get(item):
         size = im.size
         flat = Image.new("RGB", size, "white"); flat.paste(im, mask=im.split()[3])
         flat = trim(flat)
-        if name == "yogi-turmeric-chai": flat = trim(flat)  # this one has black bars inside the white border
         flat.thumbnail((700, 700))
         flat.save(OUT / f"{name}.jpg", quality=88)
         return name, size
