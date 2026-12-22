@@ -82,7 +82,7 @@ rebuild();
 const BLANK = { counted:false, boxes:0, loose:0, fav:false, rating:0, notes:"", last:0, best:null, hidden:false, photo:"" };
 const my = id => { const r = store.teas[id]; return r && !r.gone ? r : BLANK; };
 const update = (id, change) => put("teas", id, { ...my(id), ...change });
-const settings = () => ({ avoid:[], caffeineUntil:0, ...store.settings.main });
+const settings = () => ({ avoid:[], caffeineUntil:0, people:[], noTimer:false, ...store.settings.main });
 const total = t => my(t.id).boxes * (t.pack || 0) + my(t.id).loose;
 const inStock = t => !my(t.id).hidden && (!my(t.id).counted || total(t) > 0);
 const bags = n => n + (n === 1 ? " bag" : " bags");
@@ -122,25 +122,36 @@ function brewPlan(ids) {
 /* First the kettle: nothing is counted and no time runs until you press Start brewing. */
 function prepare(ids, mixName) {
   ids = ids.filter(id => BY[id]); if (!ids.length) return;
-  const plan = brewPlan(ids); if (!plan) return drink(ids, mixName); // cold brew and instant coffee
+  const plan = brewPlan(ids), { people, noTimer:off } = settings(); if (!plan && !people.length) return drink(ids, mixName); // cold brew and instant coffee
   stopTimer();
-  timer = { ready:true, ids, mixName, min:plan.min };
+  timer = { ready:true, ids, mixName, min:plan ? plan.min : 0, who:[] };
   const el = $("#timer"); el.dataset.done = "ready"; el.hidden = false; floatHere();
-  el.innerHTML = `<div class="prep"><b>Ready to brew: ${esc(mixName || BY[ids[0]].name)}</b><span class="small">${esc(plan.how)}. ${plan.why}</span></div>
-    <div class="row"><button class="btn" data-min="-1" aria-label="One minute less">−</button><b id="mins" aria-live="polite">${plan.min} min</b><button class="btn" data-min="1" aria-label="One minute more">+</button><button class="btn main" data-brew>Start brewing</button><button class="btn" data-stop>Cancel</button></div>`;
-  focusOn(el, "[data-brew]");
+  el.innerHTML = `<div class="prep"><b>${plan ? "Ready to brew: " : ""}${esc(mixName || BY[ids[0]].name)}</b>${plan ? `<span class="small">${esc(plan.how)}. ${plan.why}</span>` : ""}</div>
+    ${people.length ? `<div class="row" role="group" aria-label="Who is having it?"><span>Who is having it?</span>${people.map(p => `<button class="btn who" data-who="${esc(p)}" aria-pressed="false">${esc(p)}</button>`).join("")}<span class="small soft">Pick everyone who wants a cup, one bag each.</span></div>` : ""}
+    <div class="row">${plan ? `<label class="tick"><input type="checkbox" data-usetimer${off ? "" : " checked"}> Timer</label><span class="row" id="setmins"${off ? " hidden" : ""}><button class="btn" data-min="-1" aria-label="One minute less">−</button><b id="mins" aria-live="polite">${plan.min} min</b><button class="btn" data-min="1" aria-label="One minute more">+</button></span>` : ""}<button class="btn main" data-brew${people.length ? " disabled" : ""}>${plan && !off ? "Start brewing" : "I’m having this"}</button><button class="btn" data-stop>Cancel</button></div>`;
+  focusOn(el, people.length ? "[data-who]" : "[data-brew]");
 }
-function drink(ids, mixName, min) {
-  ids = ids.filter(id => BY[id]); if (!ids.length) return;
-  const entry = newId("d"), undo = remember([...ids.map(id => ["teas", id]), ["diary", entry]]), patch = { teas:{}, diary:{ [entry]:stamp("diary", entry, { at:Date.now(), teas:ids, mix:mixName || "" }) } };
-  let uncounted = false;
-  for (const id of ids) {
-    const s = my(id), t = BY[id], c = { last:Date.now() };
-    if (!s.counted) uncounted = true;
-    else if (s.loose > 0) c.loose = s.loose - 1;
-    else if (s.boxes > 0 && t.pack) { c.boxes = s.boxes - 1; c.loose = t.pack - 1; }
-    patch.teas[id] = stamp("teas", id, { ...s, ...c });
+/* Takes bags off the count, one per cup: single bags first, then a new box is opened. */
+function takeBag(id, at, n = 1) {
+  const s = { ...my(id) }, t = BY[id]; s.last = Math.max(s.last, at);
+  if (s.counted) while (n-- > 0) {
+    if (s.loose > 0) s.loose--;
+    else if (s.boxes > 0 && t.pack) { s.boxes--; s.loose = t.pack - 1; }
   }
+  return stamp("teas", id, s);
+}
+function addForgotten(id, at, bag, who) {
+  const entry = newId("d"), undo = remember([["teas", id], ["diary", entry]]);
+  commit({ teas:{ [id]:bag ? takeBag(id, at) : stamp("teas", id, { ...my(id), last:Math.max(my(id).last, at) }) }, diary:{ [entry]:stamp("diary", entry, { at, teas:[id], mix:"", who }) } });
+  ui.forgot = false; ui.month = monthStart(at); ui.day = null; ui.who = ""; render(); toast("Added to the history.", undo);
+}
+/* One cup in the history, and one bag of each tea, for every person having it. */
+function drink(ids, mixName, min, who = []) {
+  ids = ids.filter(id => BY[id]); if (!ids.length) return;
+  const at = Date.now(), entries = (who.length ? who : [""]).map(p => [newId("d"), p]), undo = remember([...ids.map(id => ["teas", id]), ...entries.map(([e]) => ["diary", e])]), patch = { teas:{}, diary:{} };
+  for (const [e, p] of entries) patch.diary[e] = stamp("diary", e, { at, teas:ids, mix:mixName || "", who:p });
+  const uncounted = ids.some(id => !my(id).counted);
+  for (const id of ids) patch.teas[id] = takeBag(id, at, entries.length);
   commit(patch);
   if (min) startTimer(min, mixName || BY[ids[0]].name);
   refresh();
@@ -225,7 +236,7 @@ const stars = (n, attr) => `<div class="stars">${[1,2,3,4,5].map(i => `<button d
 // ---------- My teas ----------
 const hour = new Date().getHours();
 const ui = { tab:"shelf", q:"", type:"", mood:"", brand:"", stock:"", amount:"", sort:"brand",
-  pickMood: hour >= 20 || hour < 5 ? "night" : hour < 11 ? "energy" : hour < 16 ? "focus" : "calm", pick:null, mixMood:"", invented:null, days:14, phone:null };
+  pickMood: hour >= 20 || hour < 5 ? "night" : hour < 11 ? "energy" : hour < 16 ? "focus" : "calm", pick:null, mixMood:"", invented:null, month:0, day:null, forgot:false, who:"", phone:null };
 const shown = () => TEAS.filter(t => !my(t.id).hidden);
 
 function shelf() {
@@ -329,21 +340,53 @@ function mix() {
   ${list.length ? `<div class="mixes">${list.map(m => mixCard(m)).join("")}</div>` : `<p class="empty">No ready-made mixes fit. Try “Invent one for me”, or change what’s left out above.</p>`}`;
 }
 
-// ---------- Diary ----------
+// ---------- History ----------
 const startOfDay = d => new Date(d).setHours(0, 0, 0, 0);
 const weekStart = (back = 0) => { const d = new Date(startOfDay(Date.now())); d.setDate(d.getDate() - (d.getDay() + 6) % 7 - 7 * back); return +d; };
+const monthStart = (d, add = 0) => { const x = new Date(d); return +new Date(x.getFullYear(), x.getMonth() + add, 1); };
 const cups = n => n + (n === 1 ? " cup" : " cups");
-function diary() {
-  const all = live("diary").map(([id, r]) => ({ id, ...r })).sort((a, b) => b.at - a.at), between = (a, b) => all.filter(x => x.at >= a && x.at < b).length;
-  const tally = {}; all.forEach(x => x.teas.forEach(id => { if (BY[id]) tally[id] = (tally[id] || 0) + 1; }));
-  const top = Object.entries(tally).sort((a, b) => b[1] - a[1]).slice(0, 5), days = new Map();
-  for (const x of all) { const d = startOfDay(x.at); if (!days.has(d)) days.set(d, []); days.get(d).push(x); }
-  const list = [...days].slice(0, ui.days), today = startOfDay(Date.now()), dayName = d => d === today ? "Today" : Math.round((today - d) / DAY) === 1 ? "Yesterday" : new Date(d).toLocaleDateString("en-GB", { weekday:"long", day:"numeric", month:"long" });
-  main.innerHTML = `<h1>Tea diary</h1>` + (all.length ? `<div class="facts"><div><b>${cups(between(weekStart(), Infinity))}</b><span>this week</span></div><div><b>${cups(between(weekStart(1), weekStart()))}</b><span>last week</span></div><div><b>${cups(all.length)}</b><span>since ${shortDate(all[all.length - 1].at)}</span></div></div>
-  <div class="columns"><section>${list.map(([d, xs]) => `<h2>${dayName(d)}</h2><div class="list">${xs.map(x => `<div class="entry"><time class="soft">${new Date(x.at).toLocaleTimeString("en-GB", { hour:"2-digit", minute:"2-digit" })}</time><div>${x.mix ? `<b>${esc(x.mix)}</b><br>` : ""}${x.teas.map(id => BY[id] ? `<button class="link" data-open="${id}">${esc(BY[id].brand)} ${esc(BY[id].name)}</button>` : "A tea you deleted").join(" + ")}</div><button class="btn small" data-deldiary="${x.id}" aria-label="Remove this cup">Remove</button></div>`).join("")}</div>`).join("")}
-  ${days.size > ui.days ? '<button class="btn" data-older>Show older days</button>' : ""}</section>
-  <section><h2>What you drink most</h2><div class="list">${top.map(([id, n]) => `<div class="entry two"><button class="link" data-open="${id}">${esc(BY[id].brand)} ${esc(BY[id].name)}</button><span>${cups(n)}</span></div>`).join("")}</div></section></div>` : `<p class="empty">Nothing here yet. Press “I’m having this” on any tea or mix and it’s written down here.</p>`);
+const clock = at => new Date(at).toLocaleTimeString("en-GB", { hour:"2-digit", minute:"2-digit" });
+const dayName = d => { const n = Math.round((startOfDay(Date.now()) - d) / DAY); return n === 0 ? "Today" : n === 1 ? "Yesterday" : new Date(d).toLocaleDateString("en-GB", { weekday:"long", day:"numeric", month:"long", ...(new Date(d).getFullYear() === new Date().getFullYear() ? {} : { year:"numeric" }) }); };
+const localInput = at => new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const PARTS = [["Morning", "5:00 to 12:00", 5, 12], ["Afternoon", "12:00 to 17:00", 12, 17], ["Evening", "17:00 to 22:00", 17, 22], ["Night", "22:00 to 5:00", 22, 5]];
+const partOf = at => { const h = new Date(at).getHours(); return PARTS.findIndex(([, , a, b]) => a < b ? h >= a && h < b : h >= a || h < b); };
+const drunk = () => live("diary").map(([id, r]) => ({ ...r, id })).sort((a, b) => b.at - a.at); // newest first
+const whoSelect = (now, attrs) => `<select ${attrs}><option value="">Who?</option>${[...new Set([...settings().people, now].filter(Boolean))].map(p => `<option${p === now ? " selected" : ""}>${esc(p)}</option>`).join("")}</select>`;
+const peopleForm = () => { const people = settings().people; return `<h2>Who drinks tea here?</h2><div class="list people"><p class="small soft">${people.length ? "The app asks who is having each tea." : "Add names or letters and the app asks who is having each tea."}</p>${people.length ? `<div class="row">${people.map(p => `<span class="person">${esc(p)} <button class="link small" data-unperson="${esc(p)}" aria-label="Remove ${esc(p)}">Remove</button></span>`).join("")}</div>` : ""}
+  ${people.length < 6 ? '<form class="row" data-form="person"><input name="person" maxlength="20" required placeholder="Name" aria-label="Name"><button class="btn">Add</button></form>' : ""}</div>`; };
+function calendar(month, days, first) {
+  const now = Date.now(), d = new Date(month), blanks = (d.getDay() + 6) % 7, length = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(), cells = [];
+  for (let i = 1; i <= length; i++) {
+    const day = +new Date(d.getFullYear(), d.getMonth(), i), n = (days.get(day) || []).length, today = day === startOfDay(now) ? " today" : "";
+    cells.push(n ? `<button class="day${today}" data-day="${day}" aria-pressed="${ui.day === day}" aria-label="${esc(dayName(day))}, ${cups(n)}">${i}<b>${cups(n)}</b></button>` : `<span class="day${today}">${i}</span>`);
+  }
+  return `<div class="cal"><div class="calhead"><button class="btn small" data-month="-1" aria-label="Month before"${month <= monthStart(first) ? " disabled" : ""}>‹</button><h2 aria-live="polite">${d.toLocaleDateString("en-GB", { month:"long", year:"numeric" })}</h2><button class="btn small" data-month="1" aria-label="Month after"${month >= monthStart(now) ? " disabled" : ""}>›</button></div>
+    <div class="days">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => `<span class="small soft">${x}</span>`).join("")}${"<span></span>".repeat(blanks)}${cells.join("")}</div></div>`;
 }
+const forgotForm = () => `<form class="forgot block" data-form="cup"><label>Which tea<select name="tea" required><option value="">Choose a tea</option>${shown().sort((a, b) => (a.brand + a.name).localeCompare(b.brand + b.name)).map(t => `<option value="${t.id}">${esc(t.brand)} ${esc(t.name)}</option>`).join("")}</select></label>
+  ${settings().people.length ? `<label>Who had it${whoSelect("", 'name="who" required')}</label>` : ""}<label>Day and time<input type="datetime-local" name="at" required value="${localInput(Date.now())}" max="${localInput(Date.now())}"></label>
+  <label class="check"><input type="checkbox" name="bag" checked> Take one bag off my count</label><div class="row"><button class="btn main">Add to history</button><button type="button" class="btn" data-forgot>Cancel</button></div></form>`;
+function teaLog() {
+  const every = drunk(), people = [...new Set([...settings().people, ...every.map(x => x.who)].filter(Boolean))]; if (!people.includes(ui.who)) ui.who = "";
+  const all = every.filter(x => !ui.who || x.who === ui.who), first = all.length ? all[all.length - 1].at : Date.now(), between = (a, b) => all.filter(x => x.at >= a && x.at < b).length;
+  const tally = {}, parts = [0, 0, 0, 0], days = new Map();
+  for (const x of all) {
+    const d = startOfDay(x.at); if (!days.has(d)) days.set(d, []); days.get(d).push(x);
+    parts[partOf(x.at)]++; x.teas.forEach(id => { if (BY[id]) tally[id] = (tally[id] || 0) + 1; });
+  }
+  if (ui.day && !days.has(ui.day)) ui.day = null; // its last cup was removed
+  const month = ui.month || monthStart(Date.now()), end = monthStart(month, 1), top = Object.entries(tally).sort((a, b) => b[1] - a[1]).slice(0, 5), most = Math.max(...parts, 1);
+  const list = [...days].filter(([d]) => ui.day ? d === ui.day : d >= month && d < end);
+  main.innerHTML = `<div class="head"><div><h1>Tea history</h1><p class="soft">Every cup is written down with its day and time when you press “I’m having this”.</p></div>${ui.forgot ? "" : '<button class="btn" data-forgot>Add a cup I forgot</button>'}</div>${ui.forgot ? forgotForm() : ""}${people.length ? `<div class="row" role="group" aria-label="Whose cups">${["", ...people].map(p => `<button class="btn small who" data-whose="${esc(p)}" aria-pressed="${ui.who === p}">${esc(p) || "Everyone"}</button>`).join("")}</div>` : ""}` + (all.length ? `<div class="facts"><div><b>${cups(between(weekStart(), Infinity))}</b><span>this week</span></div><div><b>${cups(between(weekStart(1), weekStart()))}</b><span>last week</span></div><div><b>${cups(all.length)}</b><span>since ${shortDate(first)}</span></div></div>
+  <div class="columns"><section>${calendar(month, days, first)}${ui.day ? '<p class="block-title"><button class="btn small" data-day="">Show the whole month</button></p>' : ""}
+  ${list.map(([d, xs]) => `<h2>${dayName(d)} <span class="small soft">${cups(xs.length)}</span></h2><div class="list">${xs.map(x => `<div class="entry"><time class="soft" datetime="${localInput(x.at)}">${clock(x.at)}</time><div>${x.mix ? `<b>${esc(x.mix)}</b><br>` : ""}${x.teas.map(id => BY[id] ? `<button class="link" data-open="${id}">${esc(BY[id].brand)} ${esc(BY[id].name)}</button>` : "A tea you deleted").join(" + ")}</div><div class="row">${people.length ? whoSelect(x.who, `data-whohad="${x.id}" aria-label="Who had it"`) : ""}<button class="btn small" data-deldiary="${x.id}" aria-label="Remove this cup">Remove</button></div></div>`).join("")}</div>`).join("") || '<p class="soft">No tea written down this month yet.</p>'}</section>
+  <section><h2>Time of day</h2><div class="list">${PARTS.map(([name, hours], i) => `<div class="entry two"><div>${name} <span class="small soft">${hours}</span><div class="bar"><i style="width:${parts[i] / most * 100}%"></i></div></div><span>${cups(parts[i])}</span></div>`).join("")}</div>
+  <h2>What you drink most</h2><div class="list">${top.map(([id, n]) => `<div class="entry two"><button class="link" data-open="${id}">${esc(BY[id].brand)} ${esc(BY[id].name)}</button><span>${cups(n)}</span></div>`).join("")}</div>${peopleForm()}</section></div>` : `<p class="empty">${ui.who ? `No cups for ${esc(ui.who)} yet.` : "Nothing here yet. Press “I’m having this” on any tea or mix and it’s written down here."}</p><section class="narrow">${peopleForm()}</section>`);
+}
+const teaHistory = id => {
+  const xs = drunk().filter(x => x.teas.includes(id)); if (!xs.length) return "";
+  return `<div><h3>When I had it</h3><p class="small soft">${cups(xs.length)} so far.${xs.length > 5 ? " The last five:" : ""}</p>${xs.slice(0, 5).map(x => `<p>${dayName(startOfDay(x.at))}, ${clock(x.at)}${x.who ? `, <b>${esc(x.who)}</b>` : ""}${x.mix ? ` <span class="soft">(${esc(x.mix)})</span>` : ""}</p>`).join("")}</div>`;
+};
 
 // ---------- Shopping list ----------
 function shopItems() {
@@ -395,7 +438,7 @@ async function phoneDo(what) { ui.phone = await pc.phone(what); if (ui.tab === "
 // ---------- one tea ----------
 function openTea(id) {
   const t = BY[id]; if (!t) return sheet.open && sheet.close();
-  const s = my(id), c = cautions(t), b = brew(t), mixes = MIXES.filter(m => m.teas.includes(id) && mixOk(m)), onList = shopItems().some(x => x.id === id), n = live("diary").filter(([, r]) => r.teas.includes(id)).length;
+  const s = my(id), c = cautions(t), b = brew(t), mixes = MIXES.filter(m => m.teas.includes(id) && mixOk(m)), onList = shopItems().some(x => x.id === id);
   const scroll = sheet.open && sheet.dataset.id === id ? sheet.scrollTop : 0;
   sheet.dataset.id = id; sheet.dataset.mode = "tea";
   const src = { web:"Details found online. Recipes vary by country, so the pack has the final word.", label:"Read from the pack in your photo.", check:"Not fully confirmed.", own:"Added by you." }[t.source];
@@ -409,7 +452,8 @@ function openTea(id) {
     <div><h3>How to brew</h3><p>${esc(b.text)}</p>${b.general ? '<p class="small soft">General guide for this type of tea.</p>' : ""}</div>
     ${c.length ? `<div class="warn"><h3>Good to know</h3><ul>${c.map(x => `<li>${esc(x.text)}</li>`).join("")}</ul></div>` : ""}
     ${mixes.length ? `<div><h3>Mixes well with</h3>${mixes.map(m => { const o = BY[m.teas.find(x => x !== id)]; return `<p>${esc(o.brand)} ${esc(o.name)} <span class="soft">(${esc(m.name)})</span></p>`; }).join("")}</div>` : ""}
-    <div><h3>My rating</h3>${stars(s.rating, `data-key="${id}"`)}${n ? `<p class="small soft">You’ve had it ${n === 1 ? "once" : n + " times"} since the diary started.</p>` : ""}</div>
+    <div><h3>My rating</h3>${stars(s.rating, `data-key="${id}"`)}</div>
+    ${teaHistory(id)}
     <div><h3><label for="notes">My notes</label></h3><textarea id="notes" maxlength="2000" placeholder="Better with honey, bought in Spain…">${esc(s.notes)}</textarea></div>
     <div class="row">${t.custom ? '<button class="btn" data-edit>Edit this tea</button><button class="btn" data-deltea>Delete</button>' : ""}<button class="btn" data-hide>${s.hidden ? "Show it again" : "Hide: won’t buy again"}</button></div>
     <p class="small soft">Uses described here are mostly traditional, not proven medicine, and the cautions are not a complete list. If you are pregnant, have a condition or take medicine, ask a pharmacist.</p></div></div><input type="file" id="photo" accept="image/*" hidden>`, scroll);
@@ -456,7 +500,7 @@ async function shrink(file) { // small JPEG on white, so the data file stays lig
 }
 
 // ---------- drawing ----------
-const VIEWS = { shelf, pick, mix, diary, shop, count, ...(pc ? { phone:phoneView } : {}) };
+const VIEWS = { shelf, pick, mix, diary:teaLog, shop, count, ...(pc ? { phone:phoneView } : {}) };
 function render() {
   document.querySelectorAll("nav button").forEach(b => b.dataset.tab === ui.tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   const nav = document.querySelector("nav"), on = nav.querySelector("[aria-current]"); // on a phone the tabs scroll sideways
@@ -490,7 +534,10 @@ document.addEventListener("click", async e => {
   else if ("close" in d) sheet.close();
   else if (d.drink) prepare(d.drink.split(","), d.name);
   else if (d.min) { timer.min = Math.min(30, Math.max(1, timer.min + Number(d.min))); $("#mins").textContent = timer.min + " min"; }
-  else if ("brew" in d) drink(timer.ids, timer.mixName, timer.min);
+  else if (d.who) { timer.who = timer.who.includes(d.who) ? timer.who.filter(p => p !== d.who) : [...timer.who, d.who]; b.setAttribute("aria-pressed", timer.who.includes(d.who)); $("[data-brew]").disabled = !timer.who.length; }
+  else if ("brew" in d) { const x = timer, min = settings().noTimer ? 0 : x.min; if (!min) stopTimer(); drink(x.ids, x.mixName, min, x.who); }
+  else if ("whose" in d) { ui.who = d.whose; ui.month = 0; ui.day = null; render(); focusOn(main, `[data-whose="${CSS.escape(d.whose)}"]`); }
+  else if (d.unperson) { const undo = remember([["settings", "main"]]); put("settings", "main", { ...settings(), people:settings().people.filter(p => p !== d.unperson) }); render(); toast("Removed. Cups already in the history keep the name.", undo); }
   else if ("more" in d) { timer.end = Math.max(timer.end, Date.now()) + 60000; timer.rings = 0; hush(); tick(); }
   else if ("stop" in d) stopTimer();
   else if ("listen" in d) { if (singing === d.listen) hush(); else { wakeSound(); playSound(d.listen); } }
@@ -519,8 +566,10 @@ document.addEventListener("click", async e => {
   else if ("copy" in d) copyText(shopText());
   else if ("listqr" in d) { const el = $("#listqr"); if (el.innerHTML) el.innerHTML = ""; else { try { el.innerHTML = `<figure class="qr"><img src="${await pc.qr(shopText())}" width="300" height="300" alt="QR code with the shopping list"><figcaption class="small">Scan it with your phone’s camera to get the list as text.</figcaption></figure>`; } catch { toast("The list is too long for a QR code. Copy it instead."); } } }
   else if (d.delmix) { const undo = remember([["mixes", d.delmix]]); drop("mixes", d.delmix); render(); toast("Mix deleted.", undo); }
-  else if (d.deldiary) { const undo = remember([["diary", d.deldiary]]); drop("diary", d.deldiary); render(); toast("Removed from the diary. Your count didn’t change.", undo); }
-  else if ("older" in d) { ui.days += 30; render(); }
+  else if (d.deldiary) { const undo = remember([["diary", d.deldiary]]); drop("diary", d.deldiary); render(); toast("Removed from the history. Your count didn’t change.", undo); }
+  else if (d.month) { ui.month = monthStart(ui.month || Date.now(), Number(d.month)); ui.day = null; render(); focusOn(main, `[data-month="${d.month}"]`); }
+  else if ("day" in d) { const day = Number(d.day); ui.day = day && ui.day !== day ? day : null; render(); if (day) focusOn(main, `[data-day="${day}"]`); }
+  else if ("forgot" in d) { ui.forgot = !ui.forgot; render(); focusOn(main, ui.forgot ? '[name="tea"]' : "[data-forgot]"); }
   else if ("new" in d) teaForm();
   else if ("edit" in d) teaForm(id);
   else if ("hide" in d) { const undo = remember([["teas", id]]), hidden = !my(id).hidden; update(id, { hidden }); refresh(); toast(hidden ? "Hidden. Find it under “Hidden” in My teas." : "Back on the shelf.", undo); }
@@ -542,6 +591,8 @@ async function copyText(text) {
 document.addEventListener("submit", e => {
   e.preventDefault(); const f = e.target;
   if (f.dataset.form === "tea") saveForm(f);
+  else if (f.dataset.form === "cup") { const at = +new Date(f.elements.at.value); if (!BY[f.elements.tea.value] || !(at > 0)) return; if (at > Date.now()) return toast("That time hasn’t come yet."); addForgotten(f.elements.tea.value, at, f.elements.bag.checked, f.elements.who ? f.elements.who.value : ""); }
+  else if (f.dataset.form === "person") { const name = f.elements.person.value.trim(); if (name) { put("settings", "main", { ...settings(), people:[...new Set([...settings().people, name])] }); render(); focusOn(main, '[name="person"]'); } }
   else if (f.dataset.form === "shop") { const text = f.elements.text.value.trim(); if (text) { put("shop", newId("s"), { text, off:false }); render(); focusOn(main, '[name="text"]'); } }
   else if (f.dataset.form === "mix") { const m = ui.invented, name = f.elements.name.value.trim(); if (name) { put("mixes", newId("mix"), { name, teas:m.teas, mood:m.mood, why:m.why, rating:0 }); ui.invented = null; render(); toast("Saved in My mixes."); } }
 });
@@ -555,6 +606,8 @@ document.addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.f) { ui[t.dataset.f] = t.value; results(); }
   else if (t.dataset.avoid) { const a = settings().avoid.filter(k => k !== t.dataset.avoid); put("settings", "main", { ...settings(), avoid:t.checked ? [...a, t.dataset.avoid] : a }); render(); focusOn(main, `[data-avoid="${t.dataset.avoid}"]`); }
+  else if ("usetimer" in t.dataset) { put("settings", "main", { ...settings(), noTimer:!t.checked }); $("#setmins").hidden = !t.checked; $("[data-brew]").textContent = t.checked ? "Start brewing" : "I’m having this"; }
+  else if (t.dataset.whohad) { const x = t.dataset.whohad; put("diary", x, { ...store.diary[x], who:t.value }); render(); focusOn(main, `[data-whohad="${x}"]`); }
   else if ("until" in t.dataset) { caffeineAnyway = false; put("settings", "main", { ...settings(), caffeineUntil:Number(t.value) }); render(); focusOn(main, "[data-until]"); }
   else if (t.id === "best") { if (t.value === "" || t.validity.valid) { update(sheet.dataset.id, { best:t.value }); const s = sheet.querySelector(".soon"); if (s) s.textContent = bestText(BY[sheet.dataset.id]); } }
   else if (t.matches("input[data-field]")) t.value = my(t.dataset.id).counted ? my(t.dataset.id)[t.dataset.field] : "";

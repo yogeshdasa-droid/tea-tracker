@@ -30,9 +30,9 @@
         ingredients:(Array.isArray(r.ingredients) ? r.ingredients : []).map(x => str(x, 80).trim()).filter(Boolean).slice(0, 40), pack:num(r.pack, 200) || null, minutes:num(r.minutes, 30), about:str(r.about, 300) };
     },
     mixes: r => { const teas = ids(r.teas); return teas.length < 2 ? null : { name:str(r.name, 60).trim() || "My mix", teas, mood:MOODS.includes(r.mood) ? r.mood : "calm", why:str(r.why, 300), rating:num(r.rating, 5) }; },
-    diary: r => { const teas = ids(r.teas); return teas.length ? { at:num(r.at, 1e14), teas, mix:str(r.mix, 60) } : null; },
+    diary: r => { const teas = ids(r.teas); return teas.length ? { at:num(r.at, 1e14), teas, mix:str(r.mix, 60), who:str(r.who, 20).trim() } : null; },
     shop: r => ({ text:str(r.text, 80).trim(), off:!!r.off }),
-    settings: r => ({ avoid:list(r.avoid, AVOID), caffeineUntil:r.caffeineUntil ? Math.min(22, Math.max(10, num(r.caffeineUntil, 24))) : 0 })
+    settings: r => ({ avoid:list(r.avoid, AVOID), noTimer:!!r.noTimer, people:[...new Set((Array.isArray(r.people) ? r.people : []).map(x => str(x, 20).trim()).filter(Boolean))].slice(0, 6), caffeineUntil:r.caffeineUntil ? Math.min(22, Math.max(10, num(r.caffeineUntil, 24))) : 0 })
   };
 
   const empty = () => Object.fromEntries(KINDS.map(k => [k, {}]));

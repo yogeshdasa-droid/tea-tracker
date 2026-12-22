@@ -110,6 +110,16 @@ form.row input{flex:1 1 200px}form.block{max-width:520px}
 .columns h2{font-size:1.15rem;margin:0 0 10px}.columns .list{margin-bottom:24px}
 .entry{display:grid;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;padding:10px 16px}.entry.two{grid-template-columns:1fr auto}.entry+.entry{border-top:1px solid var(--line)}
 .item.shop{grid-template-columns:52px 1fr auto}
+.tick{display:inline-flex;gap:7px;align-items:center;font-weight:600}.tick input{width:18px;height:18px;accent-color:var(--blue)}.who[aria-pressed=true]{background:var(--blue);color:var(--on-blue)}.entry select{padding:5px 8px}
+.people{display:grid;gap:12px;padding:14px 16px}.people form input{flex:1 1 120px}.person{border:1px solid var(--line);border-radius:8px;padding:5px 11px}.narrow{max-width:420px}.narrow h2{font-size:1.15rem;margin-bottom:10px}
+.cal{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:20px}
+.calhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.calhead h2{margin:0}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center}
+.day{display:block;min-height:50px;padding:5px 2px;border:1px solid transparent;border-radius:8px;color:var(--soft);line-height:1.3}
+.day b{display:block;font-size:clamp(.66rem,2.6vw,.8rem);white-space:nowrap}button.day{background:var(--wash);color:var(--ink)}button.day:hover{border-color:var(--blue)}
+.day.today{border-color:var(--tea)}button.day[aria-pressed=true]{background:var(--blue);color:var(--on-blue)}
+.bar{height:8px;margin-top:5px;border-radius:4px;background:var(--wash);overflow:hidden}.bar i{display:block;height:100%;background:var(--blue)}
+.forgot{display:grid;gap:14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px}.forgot label{display:grid;gap:5px;font-weight:600}.forgot select,.forgot input{font-weight:400}.forgot .check{display:flex;gap:8px;align-items:center;font-weight:400}.forgot .check input{width:17px;height:17px;accent-color:var(--blue)}
 .prose{display:grid;gap:14px;max-width:640px;margin-top:14px}.prose ol{margin:0;padding-left:22px}
 .qrs{display:flex;flex-wrap:wrap;gap:20px}figure{margin:0;max-width:300px}figure img{display:block;border-radius:10px;max-width:100%;height:auto}figure.qr{margin-bottom:24px}
 .side{padding-bottom:16px}.side .pic{height:380px}.side .row{padding:12px 14px 0}
@@ -119,7 +129,7 @@ form.row input{flex:1 1 200px}form.block{max-width:520px}
 @media(max-width:760px){
  h1{font-size:1.6rem}.top{position:static}nav button{padding:8px 10px}
  .grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.card .pic{height:150px}
- .hero,.detail,.columns{grid-template-columns:1fr}.hero .pic,.side .pic{height:230px;min-height:0}.item.shop .row{grid-column:1/-1}nav{flex-wrap:nowrap;overflow-x:auto;max-width:100%}nav button{white-space:nowrap}.hero .body,.detail .body{padding:20px}
+ .hero,.detail,.columns{grid-template-columns:1fr}.hero .pic,.side .pic{height:230px;min-height:0}.item.shop .row{grid-column:1/-1}.entry:not(.two)>.row{grid-column:2/-1}nav{flex-wrap:nowrap;overflow-x:auto;max-width:100%}nav button{white-space:nowrap}.hero .body,.detail .body{padding:20px}
  .mixes{grid-template-columns:1fr}.moods{grid-template-columns:1fr 1fr}
  .item{grid-template-columns:52px 1fr auto}.item .step{grid-column:1/-1}.item .total{grid-column:3;grid-row:1}
 }
