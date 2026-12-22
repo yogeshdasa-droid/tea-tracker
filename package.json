@@ -1,7 +1,7 @@
 {
   "name": "tea-tracker",
   "productName": "Tea Tracker",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Windows app to see the teas you have at home, pick one for the moment and mix them",
   "author": "yogeshdasa-droid",
   "private": true,
