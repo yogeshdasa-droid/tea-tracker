@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tea Tracker</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 10h18v9a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7z' fill='%23243c8f'/%3E%3Cpath d='M23 12h2a4 4 0 0 1 0 8h-2' fill='none' stroke='%23243c8f' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Tea Tracker</div>
+  <nav aria-label="Main">
+    <button data-tab="shelf">My teas</button>
+    <button data-tab="pick">What should I drink?</button>
+    <button data-tab="mix">Try a mix</button>
+    <button data-tab="count">Count</button>
+  </nav>
+  <button id="update" class="btn main" data-install hidden>Update ready: restart now</button>
+</header>
+<main id="main"></main>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Tea Tracker needs JavaScript turned on.</noscript>
+<script src="data/product-images.js"></script>
+<script src="data/teas.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

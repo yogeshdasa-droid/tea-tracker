@@ -1,0 +1,26 @@
+{
+  "name": "tea-tracker",
+  "productName": "Tea Tracker",
+  "version": "1.0.0",
+  "description": "Windows app to see the teas you have at home, pick one for the moment and mix them",
+  "author": "yogeshdasa-droid",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tools/check_data.js",
+    "dist": "electron-builder --win --publish never"
+  },
+  "dependencies": { "electron-updater": "^6.8.11" },
+  "devDependencies": { "electron": "45.7.0", "electron-builder": "^26.18.0" },
+  "build": {
+    "appId": "com.yogeshdasa.teatracker",
+    "productName": "Tea Tracker",
+    "files": ["main.js", "preload.js", "index.html", "app.css", "app.js", "data/*.js", "images/*.jpg", "product-images/*.jpg", "build/icon.png"],
+    "directories": { "output": "dist" },
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "deleteAppDataOnUninstall": false, "artifactName": "Tea-Tracker-Setup-${version}.${ext}" },
+    "publish": [{ "provider": "github", "owner": "yogeshdasa-droid", "repo": "tea-tracker", "releaseType": "release" }],
+    "electronLanguages": ["en-US", "es"]
+  }
+}
