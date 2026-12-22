@@ -224,7 +224,7 @@ const stars = (n, attr) => `<div class="stars">${[1,2,3,4,5].map(i => `<button d
 
 // ---------- My teas ----------
 const hour = new Date().getHours();
-const ui = { tab:"shelf", q:"", type:"", mood:"", brand:"", stock:"", sort:"brand",
+const ui = { tab:"shelf", q:"", type:"", mood:"", brand:"", stock:"", amount:"", sort:"brand",
   pickMood: hour >= 20 || hour < 5 ? "night" : hour < 11 ? "energy" : hour < 16 ? "focus" : "calm", pick:null, mixMood:"", invented:null, days:14, phone:null };
 const shown = () => TEAS.filter(t => !my(t.id).hidden);
 
@@ -237,6 +237,7 @@ function shelf() {
     <select data-f="type" aria-label="Type">${optionList([["", "All types"], ...names(t => t.type)], ui.type)}</select>
     <select data-f="brand" aria-label="Brand">${optionList([["", "All brands"], ...names(t => t.brand)], ui.brand)}</select>
     <select data-f="stock" aria-label="Show">${optionList([["","Everything"],["in","In stock"],["soon","Use soon"],["low","Running low"],["out","Ran out"],["fav","Favorites"],["free","Caffeine-free"],["check","Not fully confirmed"],["hidden","Hidden"]], ui.stock)}</select>
+    <select data-f="amount" aria-label="Bags left">${optionList([["", "Any amount left"], ["3", "Less than 3 bags"], ["5", "Less than 5 bags"], ["10", "Less than 10 bags"], ["more", "10 bags or more"]], ui.amount)}</select>
     <select data-f="sort" aria-label="Sort">${optionList([["brand","Sort by brand"],["name","Sort by name"],["best","Best-before first"],["caffeine","Most caffeine first"],["least","Fewest bags first"],["rating","Best rated first"]], ui.sort)}</select></div>
   <div id="results"></div>`;
   results();
@@ -244,14 +245,16 @@ function shelf() {
 function results() {
   const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
   const stock = { in:inStock, soon:useSoon, low:t => isLow(t) && total(t) > 0, out:t => my(t.id).counted && !total(t), fav:t => my(t.id).fav, free:t => t.caffeine === "none", check:t => t.source === "check", hidden:t => my(t.id).hidden };
+  const enough = t => { const n = total(t); return my(t.id).counted && n > 0 && (ui.amount === "more" ? n >= 10 : n < Number(ui.amount)); }; // only counted teas
   const list = TEAS.filter(t => {
     const text = [t.brand, t.name, t.type, ...t.ingredients].join(" ").toLowerCase();
-    return my(t.id).hidden === (ui.stock === "hidden") && words.every(w => text.includes(w)) && (!ui.type || t.type === ui.type) && (!ui.brand || t.brand === ui.brand) && (!ui.mood || t.moods[ui.mood]) && (!ui.stock || stock[ui.stock](t));
+    return my(t.id).hidden === (ui.stock === "hidden") && words.every(w => text.includes(w)) && (!ui.type || t.type === ui.type) && (!ui.brand || t.brand === ui.brand) && (!ui.mood || t.moods[ui.mood]) && (!ui.stock || stock[ui.stock](t)) && (!ui.amount || enough(t));
   });
   const left = t => my(t.id).counted ? total(t) : 1e6, date = t => bestOf(t) || "9999";
   const sorts = { name:(a, b) => a.name.localeCompare(b.name), caffeine:(a, b) => CAFFEINE[b.caffeine][1] - CAFFEINE[a.caffeine][1], least:(a, b) => left(a) - left(b), rating:(a, b) => my(b.id).rating - my(a.id).rating, best:(a, b) => date(a).localeCompare(date(b)) };
   if (sorts[ui.sort]) list.sort(sorts[ui.sort]); else if (ui.mood) list.sort((a, b) => b.moods[ui.mood] - a.moods[ui.mood]);
-  $("#results").innerHTML = list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">No teas match. Try a shorter search or clear a filter.</p>`;
+  const uncounted = ui.amount ? shown().filter(t => !my(t.id).counted).length : 0;
+  $("#results").innerHTML = (uncounted ? `<p class="small soft">${uncounted} ${uncounted === 1 ? "tea isn’t" : "teas aren’t"} counted yet, so ${uncounted === 1 ? "it isn’t" : "they aren’t"} shown here.</p>` : "") + (list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">No teas match. Try a shorter search or clear a filter.</p>`);
 }
 
 // ---------- What should I drink? ----------
