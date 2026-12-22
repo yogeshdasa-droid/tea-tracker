@@ -8,7 +8,7 @@ A Windows app to see the teas you have at home, pick one for the moment and mix 
 - **Diary:** what you drank and when
 - **Shopping:** favorites that run low add themselves
 - **Count:** full boxes and single bags
-- Best-before dates, a brewing timer, your own teas and your own mixes
+- Best-before dates, a brewing timer with bird songs, your own teas and your own mixes
 - **Phone:** use it on a phone on the same Wi-Fi, by scanning a code
 
 ## Install

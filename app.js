@@ -82,7 +82,7 @@ rebuild();
 const BLANK = { counted:false, boxes:0, loose:0, fav:false, rating:0, notes:"", last:0, best:null, hidden:false, photo:"" };
 const my = id => { const r = store.teas[id]; return r && !r.gone ? r : BLANK; };
 const update = (id, change) => put("teas", id, { ...my(id), ...change });
-const settings = () => ({ avoid:[], caffeineUntil:0, ...store.settings.main });
+const settings = () => ({ avoid:[], caffeineUntil:0, sound:TeaStore.SOUNDS[0], ...store.settings.main });
 const total = t => my(t.id).boxes * (t.pack || 0) + my(t.id).loose;
 const inStock = t => !my(t.id).hidden && (!my(t.id).counted || total(t) > 0);
 const bags = n => n + (n === 1 ? " bag" : " bags");
@@ -109,7 +109,28 @@ const minutesFor = t => {
   if (t.type === "Cold brew" || /cold water/i.test(t.brew || "")) return 0;
   const m = brew(t).text.match(/(\d+)(?:–(\d+))?\s*min/); return m ? Math.round((+m[1] + +(m[2] || m[1])) / 2) : 0; // instant coffee needs no timer
 };
-function drink(ids, mixName) {
+const isReal = t => ["Green", "Black", "White"].includes(t.type);
+/* How long to brew: the middle of the time the brand gives, or the usual time for that type of tea.
+   In a mix, real tea turns bitter, so its shortest time wins; with only herbs it is the longest. */
+function brewPlan(ids) {
+  const teas = ids.map(id => BY[id]), mins = teas.map(minutesFor).filter(Boolean), t = teas[0];
+  if (!mins.length) return null;
+  if (teas.length === 1) return { min:mins[0], how:brew(t).text, why:brew(t).general ? "Usual time for this type of tea." : t.custom ? "The time you set for this tea." : "Time given by the brand." };
+  const real = teas.some(isReal), cool = teas.some(t => ["Green", "White"].includes(t.type));
+  return { min:real ? Math.min(...mins) : Math.max(...mins), how:cool ? "Water at about 80 °C" : "Freshly boiled water", why:real ? "Shortest time in the mix, so the tea doesn’t turn bitter." : "Longest time in the mix, so every herb gets enough." };
+}
+/* First the kettle: nothing is counted and no time runs until you press Start brewing. */
+function prepare(ids, mixName) {
+  ids = ids.filter(id => BY[id]); if (!ids.length) return;
+  const plan = brewPlan(ids); if (!plan) return drink(ids, mixName); // cold brew and instant coffee
+  stopTimer();
+  timer = { ready:true, ids, mixName, min:plan.min };
+  const el = $("#timer"); el.dataset.done = "ready"; el.hidden = false; floatHere();
+  el.innerHTML = `<div class="prep"><b>Ready to brew: ${esc(mixName || BY[ids[0]].name)}</b><span class="small">${esc(plan.how)}. ${plan.why}</span></div>
+    <div class="row"><button class="btn" data-min="-1" aria-label="One minute less">−</button><b id="mins" aria-live="polite">${plan.min} min</b><button class="btn" data-min="1" aria-label="One minute more">+</button><button class="btn main" data-brew>Start brewing</button><button class="btn" data-stop>Cancel</button></div>`;
+  focusOn(el, "[data-brew]");
+}
+function drink(ids, mixName, min) {
   ids = ids.filter(id => BY[id]); if (!ids.length) return;
   const entry = newId("d"), undo = remember([...ids.map(id => ["teas", id]), ["diary", entry]]), patch = { teas:{}, diary:{ [entry]:stamp("diary", entry, { at:Date.now(), teas:ids, mix:mixName || "" }) } };
   let uncounted = false;
@@ -121,8 +142,7 @@ function drink(ids, mixName) {
     patch.teas[id] = stamp("teas", id, { ...s, ...c });
   }
   commit(patch);
-  const mins = ids.map(id => minutesFor(BY[id])).filter(Boolean), real = ids.some(id => ["Green", "Black", "White"].includes(BY[id].type));
-  if (mins.length) startTimer(real ? Math.min(...mins) : Math.max(...mins), mixName || BY[ids[0]].name);
+  if (min) startTimer(min, mixName || BY[ids[0]].name);
   refresh();
   toast(uncounted ? "Enjoy! Count your teas to keep track of what’s left." : "Enjoy! " + ids.map(id => BY[id].name + ": " + leftText(BY[id]).toLowerCase()).join(". ") + ".", () => { stopTimer(); undo(); });
 }
@@ -135,9 +155,15 @@ function toast(msg, undo) {
 const floatHere = () => (sheet.open ? sheet : document.body).append($("#float")); // an open dialog covers everything else
 
 // ---------- brewing timer ----------
-let timer = null, sound;
-function beep() {
+let timer = null, sound, hush = () => {};
+const wakeSound = () => { try { sound ||= new AudioContext(); sound.resume(); } catch {} }; // only allowed after a click
+function playSound() {
   if (!sound) return;
+  hush(); hush = () => {};
+  const id = settings().sound;
+  if (window.BIRDS[id]) hush = window.birdSing(sound, id); else chime();
+}
+function chime() {
   for (let i = 0; i < 3; i++) {
     const o = sound.createOscillator(), g = sound.createGain(), at = sound.currentTime + i * .28;
     o.frequency.value = [660, 784, 988][i]; o.connect(g); g.connect(sound.destination);
@@ -145,11 +171,11 @@ function beep() {
   }
 }
 function startTimer(min, name) {
-  try { sound ||= new AudioContext(); sound.resume(); } catch {}
+  wakeSound(); hush();
   clearInterval(timer && timer.tick);
   timer = { end:Date.now() + min * 60000, name, rings:0, tick:setInterval(tick, 500) }; tick();
 }
-function stopTimer() { if (timer) clearInterval(timer.tick); timer = null; $("#timer").hidden = true; document.title = "Tea Tracker"; }
+function stopTimer() { if (timer) clearInterval(timer.tick); timer = null; hush(); $("#timer").hidden = true; document.title = "Tea Tracker"; }
 function tick() {
   const left = Math.ceil((timer.end - Date.now()) / 1000), el = $("#timer"), done = left <= 0, clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
   if (el.hidden || el.dataset.done !== String(done)) {
@@ -160,7 +186,7 @@ function tick() {
   document.title = done ? "Tea is ready!" : clock + " Tea Tracker";
   if (done && timer.rings < 5 && Date.now() - timer.end >= timer.rings * 4000) {
     if (!timer.rings) { if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
-    timer.rings++; beep();
+    timer.rings++; playSound();
   }
 }
 
@@ -181,6 +207,7 @@ const optionList = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v
 const hours = [["0", "any time"], ...[12,13,14,15,16,17,18,19,20,21].map(h => [h, h + ":00"])];
 const avoidBox = () => `<div class="rules small"><fieldset class="avoid"><legend class="soft">Leave out teas with:</legend>${Object.entries(AVOID).map(([k, v]) => `<label><input type="checkbox" data-avoid="${k}" ${settings().avoid.includes(k) ? "checked" : ""}>${v[0]}</label>`).join("")}</fieldset>
   <label class="soft">Suggest caffeine until <select data-until>${optionList(hours, settings().caffeineUntil)}</select></label>
+  <div class="row"><label class="soft">When the tea is ready, play <select data-sound>${optionList(TeaStore.SOUNDS.map(s => [s, window.BIRDS[s] ? window.BIRDS[s].name : "Simple chime"]), settings().sound)}</select></label><button class="btn small" data-listen>Listen</button></div>
   ${isLate() ? `<p>It’s past your caffeine time, so those teas are left out. <button class="link" data-anyway>Show them anyway</button></p>` : ""}</div>`;
 const moodButtons = (current, all) => `<div class="moods">${all ? `<button class="wide" data-mood="" aria-pressed="${!current}">All mixes<span>Everything you can make</span></button>` : ""}${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" aria-pressed="${k === current}">${v[0]}<span>${v[1]}</span></button>`).join("")}</div>`;
 const stars = (n, attr) => `<div class="stars">${[1,2,3,4,5].map(i => `<button data-rate="${i}" ${attr} class="${i <= n ? "on" : ""}" aria-label="${i} out of 5" aria-pressed="${i === n}">★</button>`).join("")}</div>`;
@@ -447,9 +474,12 @@ document.addEventListener("click", async e => {
   else if ("check" in d) pc.checkUpdates();
   else if ("install" in d) pc.installUpdate();
   else if ("close" in d) sheet.close();
-  else if (d.drink) drink(d.drink.split(","), d.name);
-  else if ("more" in d) { timer.end = Math.max(timer.end, Date.now()) + 60000; timer.rings = 0; tick(); }
+  else if (d.drink) prepare(d.drink.split(","), d.name);
+  else if (d.min) { timer.min = Math.min(30, Math.max(1, timer.min + Number(d.min))); $("#mins").textContent = timer.min + " min"; }
+  else if ("brew" in d) drink(timer.ids, timer.mixName, timer.min);
+  else if ("more" in d) { timer.end = Math.max(timer.end, Date.now()) + 60000; timer.rings = 0; hush(); tick(); }
   else if ("stop" in d) stopTimer();
+  else if ("listen" in d) { wakeSound(); playSound(); }
   else if ("another" in d) { choose(ui.pick); render(); focusOn(main, "[data-another]"); }
   else if ("anyway" in d) { caffeineAnyway = true; render(); }
   else if ("mood" in d) { if (ui.tab === "pick") { ui.pickMood = d.mood; ui.pick = null; } else { ui.mixMood = d.mood; ui.invented = null; } render(); focusOn(main, `[data-mood="${d.mood}"]`); }
@@ -512,6 +542,7 @@ document.addEventListener("change", async e => {
   if (t.dataset.f) { ui[t.dataset.f] = t.value; results(); }
   else if (t.dataset.avoid) { const a = settings().avoid.filter(k => k !== t.dataset.avoid); put("settings", "main", { ...settings(), avoid:t.checked ? [...a, t.dataset.avoid] : a }); render(); focusOn(main, `[data-avoid="${t.dataset.avoid}"]`); }
   else if ("until" in t.dataset) { caffeineAnyway = false; put("settings", "main", { ...settings(), caffeineUntil:Number(t.value) }); render(); focusOn(main, "[data-until]"); }
+  else if ("sound" in t.dataset) { put("settings", "main", { ...settings(), sound:t.value }); wakeSound(); playSound(); }
   else if (t.id === "best") { if (t.value === "" || t.validity.valid) { update(sheet.dataset.id, { best:t.value }); const s = sheet.querySelector(".soon"); if (s) s.textContent = bestText(BY[sheet.dataset.id]); } }
   else if (t.matches("input[data-field]")) t.value = my(t.dataset.id).counted ? my(t.dataset.id)[t.dataset.field] : "";
   else if (t.id === "photo" && t.files[0]) {

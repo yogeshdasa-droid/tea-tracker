@@ -3,7 +3,7 @@
    Only answers devices on the local network, and the data needs the secret key from the QR code. */
 const http = require("http"), fs = require("fs"), path = require("path"), os = require("os"), crypto = require("crypto");
 const TYPES = { ".html":"text/html; charset=utf-8", ".css":"text/css; charset=utf-8", ".js":"text/javascript; charset=utf-8", ".jpg":"image/jpeg", ".png":"image/png" };
-const PAGES = /^\/(?:index\.html|app\.css|app\.js|store\.js|build\/icon\.png|data\/(?:teas|product-images)\.js|(?:images|product-images)\/[a-z0-9-]+\.jpg)$/;
+const PAGES = /^\/(?:index\.html|app\.css|app\.js|store\.js|build\/icon\.png|data\/(?:teas|product-images|birds)\.js|(?:images|product-images)\/[a-z0-9-]+\.jpg)$/;
 const isLocal = (a) => /^(?:::ffff:)?(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(a || "") || a === "::1";
 
 function addresses() {
