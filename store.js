@@ -12,7 +12,6 @@
   const TYPES = ["Green", "Black", "White", "Herbal", "Fruit", "Spice", "Cold brew", "Coffee"];
   const CAFFEINE = ["none", "trace", "low", "medium", "high"];
   const AVOID = ["caffeine", "liquorice", "chamomile", "hibiscus", "turmeric", "ashwagandha", "valerian"];
-  const SOUNDS = ["random", "dawn", "merle", "chime"]; // the birds are in data/birds.js
   const num = (v, max = 999) => Math.min(max, Math.max(0, Math.floor(Number(v)) || 0));
   const str = (v, max) => typeof v === "string" ? v.slice(0, max) : "";
   const list = (v, allowed) => Array.isArray(v) ? allowed.filter(x => v.includes(x)) : [];
@@ -33,7 +32,7 @@
     mixes: r => { const teas = ids(r.teas); return teas.length < 2 ? null : { name:str(r.name, 60).trim() || "My mix", teas, mood:MOODS.includes(r.mood) ? r.mood : "calm", why:str(r.why, 300), rating:num(r.rating, 5) }; },
     diary: r => { const teas = ids(r.teas); return teas.length ? { at:num(r.at, 1e14), teas, mix:str(r.mix, 60) } : null; },
     shop: r => ({ text:str(r.text, 80).trim(), off:!!r.off }),
-    settings: r => ({ avoid:list(r.avoid, AVOID), caffeineUntil:r.caffeineUntil ? Math.min(22, Math.max(10, num(r.caffeineUntil, 24))) : 0, sound:SOUNDS.includes(r.sound) ? r.sound : SOUNDS[0] })
+    settings: r => ({ avoid:list(r.avoid, AVOID), caffeineUntil:r.caffeineUntil ? Math.min(22, Math.max(10, num(r.caffeineUntil, 24))) : 0 })
   };
 
   const empty = () => Object.fromEntries(KINDS.map(k => [k, {}]));
@@ -55,5 +54,5 @@
       if (!Object.hasOwn(base[k], id) || r.m > base[k][id].m) { base[k][id] = r; changed = true; }
     return changed;
   }
-  return { KINDS, MOODS, FLAVOURS, TYPES, CAFFEINE, SOUNDS, clean, merge, empty };
+  return { KINDS, MOODS, FLAVOURS, TYPES, CAFFEINE, clean, merge, empty };
 });

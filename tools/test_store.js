@@ -12,7 +12,6 @@ S.merge(a, c); assert(!S.merge(a, S.clean({ mixes:{ x:{ name:"n", teas:["a", "b"
 const bad = S.clean({ teas:{ a:{ m:9e13, photo:"javascript:alert(1)", best:"2026-99-99" }, "__proto__":{ loose:1 }, 'x"y':{ loose:1 } }, custom:{ t:{ name:"T", caffeine:"high", moods:{ night:3, energy:2 } }, u:{ name:" " } }, settings:{ main:{ caffeineUntil:99 } } });
 assert(bad.teas.a.m <= now + 61000 + 1000 && bad.teas.a.photo === "" && bad.teas.a.best === ""); assert.deepEqual(Object.keys(bad.teas), ["a"]);
 assert.deepEqual(bad.custom.t.moods, { energy:2 }); assert(!bad.custom.u); assert.equal(bad.settings.main.caffeineUntil, 22);
-assert.equal(bad.settings.main.sound, "random"); assert.equal(S.clean({ settings:{ main:{ sound:"merle" } } }).settings.main.sound, "merle"); assert.equal(S.clean({ settings:{ main:{ sound:"nightingale" } } }).settings.main.sound, "random");
 for (const x of [null, 5, "x", [], { teas:[1, null] }]) S.clean(x);
 (async () => {
   const store = S.empty(), key = "a".repeat(32); let rev = 1;

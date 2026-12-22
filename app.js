@@ -82,7 +82,7 @@ rebuild();
 const BLANK = { counted:false, boxes:0, loose:0, fav:false, rating:0, notes:"", last:0, best:null, hidden:false, photo:"" };
 const my = id => { const r = store.teas[id]; return r && !r.gone ? r : BLANK; };
 const update = (id, change) => put("teas", id, { ...my(id), ...change });
-const settings = () => ({ avoid:[], caffeineUntil:0, sound:TeaStore.SOUNDS[0], ...store.settings.main });
+const settings = () => ({ avoid:[], caffeineUntil:0, ...store.settings.main });
 const total = t => my(t.id).boxes * (t.pack || 0) + my(t.id).loose;
 const inStock = t => !my(t.id).hidden && (!my(t.id).counted || total(t) > 0);
 const bags = n => n + (n === 1 ? " bag" : " bags");
@@ -157,18 +157,17 @@ const floatHere = () => (sheet.open ? sheet : document.body).append($("#float"))
 // ---------- brewing timer ----------
 let timer = null, sound, hush = () => {};
 const wakeSound = () => { try { sound ||= new AudioContext(); sound.resume(); } catch {} }; // only allowed after a click
-const SOUND_NAMES = { random:"Surprise me with a bird", dawn:window.BIRDS.dawn.name, merle:window.BIRDS.merle.name, chime:"Simple chime" };
-const pickSound = () => { const id = settings().sound, birds = Object.keys(window.BIRDS); return id === "random" ? birds[Math.floor(Math.random() * birds.length)] : id; };
+const pickBird = () => { const birds = Object.keys(window.BIRDS); return birds[Math.floor(Math.random() * birds.length)]; };
 const decoded = {}; // each recording is unpacked once
 const recording = id => decoded[id] ||= sound.decodeAudioData(Uint8Array.from(atob(window.BIRDS[id].mp3), c => c.charCodeAt(0)).buffer);
-let singing = false;
-const showSinging = on => { singing = on; const b = $("[data-listen]"); if (b) b.textContent = on ? "Stop" : "Listen"; };
-async function playSound(id) {
+let singing = ""; // which bird
+const birdLabel = id => (singing === id ? "■ Stop " : "▶ ") + window.BIRDS[id].name;
+const showSinging = id => { singing = id; document.querySelectorAll("[data-listen]").forEach(b => b.textContent = birdLabel(b.dataset.listen)); };
+async function playSound(id) { // the chime is only for when a recording can't play
   hush(); if (!sound) return;
-  if (!window.BIRDS[id]) return chime();
   let stopped = false, node = null;
-  const stop = hush = () => { if (stopped) return; stopped = true; if (node) node.stop(); showSinging(false); };
-  showSinging(true);
+  const stop = hush = () => { if (stopped) return; stopped = true; if (node) node.stop(); showSinging(""); };
+  showSinging(id);
   try {
     const buffer = await recording(id); if (stopped) return;
     node = sound.createBufferSource(); node.buffer = buffer; node.connect(sound.destination); node.onended = stop; node.start();
@@ -195,8 +194,8 @@ function tick() {
   }
   const text = done ? "Your tea is ready!" : clock; if ($("#clock").textContent !== text) $("#clock").textContent = text;
   document.title = done ? "Tea is ready!" : clock + " Tea Tracker";
-  if (done && timer.rings < (timer.song in window.BIRDS ? 3 : 5) && Date.now() - timer.end >= timer.rings * (timer.song in window.BIRDS ? 18000 : 4000)) { // a bird sings for 15 seconds
-    if (!timer.rings) { timer.song = pickSound(); if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+  if (done && timer.rings < 3 && Date.now() - timer.end >= timer.rings * 18000) { // a bird sings for 15 seconds
+    if (!timer.rings) { timer.song = pickBird(); if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
     timer.rings++; playSound(timer.song);
   }
 }
@@ -218,7 +217,7 @@ const optionList = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v
 const hours = [["0", "any time"], ...[12,13,14,15,16,17,18,19,20,21].map(h => [h, h + ":00"])];
 const avoidBox = () => `<div class="rules small"><fieldset class="avoid"><legend class="soft">Leave out teas with:</legend>${Object.entries(AVOID).map(([k, v]) => `<label><input type="checkbox" data-avoid="${k}" ${settings().avoid.includes(k) ? "checked" : ""}>${v[0]}</label>`).join("")}</fieldset>
   <label class="soft">Suggest caffeine until <select data-until>${optionList(hours, settings().caffeineUntil)}</select></label>
-  <div class="row"><label class="soft">When the tea is ready, play <select data-sound>${optionList(TeaStore.SOUNDS.map(s => [s, SOUND_NAMES[s]]), settings().sound)}</select></label><button class="btn small" data-listen>${singing ? "Stop" : "Listen"}</button></div>
+  <div class="row"><span class="soft">When the tea is ready, one of these sings:</span>${Object.keys(window.BIRDS).map(id => `<button class="btn small" data-listen="${id}">${birdLabel(id)}</button>`).join("")}</div>
   ${isLate() ? `<p>It’s past your caffeine time, so those teas are left out. <button class="link" data-anyway>Show them anyway</button></p>` : ""}</div>`;
 const moodButtons = (current, all) => `<div class="moods">${all ? `<button class="wide" data-mood="" aria-pressed="${!current}">All mixes<span>Everything you can make</span></button>` : ""}${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" aria-pressed="${k === current}">${v[0]}<span>${v[1]}</span></button>`).join("")}</div>`;
 const stars = (n, attr) => `<div class="stars">${[1,2,3,4,5].map(i => `<button data-rate="${i}" ${attr} class="${i <= n ? "on" : ""}" aria-label="${i} out of 5" aria-pressed="${i === n}">★</button>`).join("")}</div>`;
@@ -491,7 +490,7 @@ document.addEventListener("click", async e => {
   else if ("brew" in d) drink(timer.ids, timer.mixName, timer.min);
   else if ("more" in d) { timer.end = Math.max(timer.end, Date.now()) + 60000; timer.rings = 0; hush(); tick(); }
   else if ("stop" in d) stopTimer();
-  else if ("listen" in d) { if (singing) hush(); else { wakeSound(); playSound(pickSound()); } }
+  else if ("listen" in d) { if (singing === d.listen) hush(); else { wakeSound(); playSound(d.listen); } }
   else if ("another" in d) { choose(ui.pick); render(); focusOn(main, "[data-another]"); }
   else if ("anyway" in d) { caffeineAnyway = true; render(); }
   else if ("mood" in d) { if (ui.tab === "pick") { ui.pickMood = d.mood; ui.pick = null; } else { ui.mixMood = d.mood; ui.invented = null; } render(); focusOn(main, `[data-mood="${d.mood}"]`); }
@@ -554,7 +553,6 @@ document.addEventListener("change", async e => {
   if (t.dataset.f) { ui[t.dataset.f] = t.value; results(); }
   else if (t.dataset.avoid) { const a = settings().avoid.filter(k => k !== t.dataset.avoid); put("settings", "main", { ...settings(), avoid:t.checked ? [...a, t.dataset.avoid] : a }); render(); focusOn(main, `[data-avoid="${t.dataset.avoid}"]`); }
   else if ("until" in t.dataset) { caffeineAnyway = false; put("settings", "main", { ...settings(), caffeineUntil:Number(t.value) }); render(); focusOn(main, "[data-until]"); }
-  else if ("sound" in t.dataset) { put("settings", "main", { ...settings(), sound:t.value }); wakeSound(); playSound(pickSound()); }
   else if (t.id === "best") { if (t.value === "" || t.validity.valid) { update(sheet.dataset.id, { best:t.value }); const s = sheet.querySelector(".soon"); if (s) s.textContent = bestText(BY[sheet.dataset.id]); } }
   else if (t.matches("input[data-field]")) t.value = my(t.dataset.id).counted ? my(t.dataset.id)[t.dataset.field] : "";
   else if (t.id === "photo" && t.files[0]) {
