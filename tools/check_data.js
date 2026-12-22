@@ -5,7 +5,7 @@ const { TEAS, MIXES, CAUTIONS } = window, by = Object.fromEntries(TEAS.map(t => 
 const MOODS = ["night","energy","focus","calm","food","throat","cozy","fresh"];
 if (Object.keys(by).length !== TEAS.length) bad.push("duplicate id");
 for (const t of TEAS) {
-  if (!fs.existsSync(path.join(root, "images", t.id + ".jpg"))) bad.push("no image " + t.id);
+  if (!["images", "product-images"].some(d => fs.existsSync(path.join(root, d, t.id + ".jpg")))) bad.push("no image " + t.id);
   if (!["none","trace","low","medium","high"].includes(t.caffeine)) bad.push("caffeine " + t.id);
   if (Object.keys(t.moods).some(m => !MOODS.includes(m))) bad.push("mood " + t.id);
   if (t.moods.night && t.caffeine !== "none") bad.push("night caffeine " + t.id);

@@ -5,13 +5,17 @@ A Windows app to see the teas you have at home, pick one for the moment and mix 
 - **My teas:** search and filter by mood, brand, type or ingredient, with ingredients, caffeine, brewing and cautions
 - **What should I drink?** Night, energy, focus, calm, after food, sore throat, cozy or fruity
 - **Try a mix:** ready-made mixes, or let it invent one from the teas you have
+- **Diary:** what you drank and when
+- **Shopping:** favorites that run low add themselves
 - **Count:** full boxes and single bags
+- Best-before dates, a brewing timer, your own teas and your own mixes
+- **Phone:** use it on a phone on the same Wi-Fi, by scanning a code
 
 ## Install
 
 Download `Tea-Tracker-Setup-x.y.z.exe` from [Releases](https://github.com/yogeshdasa-droid/tea-tracker/releases/latest) and run it. Windows may say the publisher is unknown, because the app is not signed. After that it updates itself.
 
-Your counts, ratings and notes stay on your PC, in `%APPDATA%\Tea Tracker`.
+Your counts, ratings, diary and notes stay on your PC, in `%APPDATA%\Tea Tracker`. The phone connection is off until you turn it on, works only inside your home network, and needs the secret code.
 
 ## Develop
 

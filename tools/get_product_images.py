@@ -35,6 +35,9 @@ URLS = {
  "natur-boutique-hibiscus": "https://econaturalproducts.co.uk/cdn/shop/files/d4162b0e-2852-41f1-8d74-d399676d3871.jpg?v=1775746796",
  "qi-white": "https://econaturalproducts.co.uk/cdn/shop/files/OrganicFairtradeWhiteTea25Bags.png?v=1775847191",
  "tipson-ashwagandha-ginger-peach": "https://cdn.shopify.com/s/files/1/0270/1675/7308/products/80292-00-RE1802.22-ART1910.00-GINGER_PEACH-3.png?v=1753077685",
+ "london-nootropics-flow": "https://cdn.shopify.com/s/files/1/0786/5925/6655/files/Ecom_background_edits.png?v=1771870430",
+ "london-nootropics-zen": "https://cdn.shopify.com/s/files/1/0786/5925/6655/files/10_34412034-9fcc-4d87-a474-3e672e0a3efd.png?v=1771331560",
+ "london-nootropics-mojo": "https://cdn.shopify.com/s/files/1/0786/5925/6655/files/9_c222acaa-5eb5-42d7-bbd7-59e70f331015.png?v=1771331616",
  "hb-chamomile": "https://cdn.hollandandbarrett.com.cy/data/images/Product/2707/1/en/1030108_A_L.webp",
  "hb-peppermint": "https://cdn.hollandandbarrett.com.cy/data/images/Product/2710/1/en/1030111_A_L.webp",
  "hb-turmeric-ginger-lemon": "https://cdn.hollandandbarrett.com.cy/data/images/Product/2711/1/en/1030112_A_L.webp",
@@ -56,7 +59,9 @@ def get(item):
         im = Image.open(io.BytesIO(urllib.request.urlopen(req, timeout=20).read())).convert("RGBA")
         size = im.size
         flat = Image.new("RGB", size, "white"); flat.paste(im, mask=im.split()[3])
-        flat = trim(flat); flat.thumbnail((700, 700))
+        flat = trim(flat)
+        if name == "yogi-turmeric-chai": flat = trim(flat)  # this one has black bars inside the white border
+        flat.thumbnail((700, 700))
         flat.save(OUT / f"{name}.jpg", quality=88)
         return name, size
     except Exception as e:

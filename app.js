@@ -1,8 +1,11 @@
 "use strict";
-const TEAS = window.TEAS, MIXES = window.MIXES, BY = Object.fromEntries(TEAS.map(t => [t.id, t]));
+const { MOODS:MOOD_KEYS, FLAVOURS, TYPES } = TeaStore, MIXES = window.MIXES;
 const OFFICIAL = new Set(window.PRODUCT_IMAGES || []);
+const pc = window.desktop;                                   // only there in the installed app
+const onPhone = !pc && /^http:/.test(location.protocol);     // opened from the PC over Wi-Fi
 const $ = s => document.querySelector(s), main = $("#main"), sheet = $("#sheet");
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const DAY = 864e5;
 
 const MOODS = {
   night:  ["Night time", "Sleepy, no caffeine"],
@@ -15,102 +18,214 @@ const MOODS = {
   fresh:  ["Fresh and fruity", "Light, good iced"]
 };
 const CAFFEINE = { none:["No caffeine",0], trace:["Trace of caffeine",.1], low:["Low caffeine",.35], medium:["Medium caffeine",.65], high:["High caffeine",1] };
-const AVOID = { caffeine:["Caffeine", t => t.caffeine !== "none"], liquorice:["Liquorice",/liquorice/i], chamomile:["Chamomile",/chamomile/i],
-  hibiscus:["Hibiscus",/hibiscus/i], turmeric:["Turmeric",/turmeric/i], ashwagandha:["Ashwagandha",/ashwagandha/i], valerian:["Valerian",/valerian/i] };
+const AVOID = { caffeine:["Caffeine", t => t.caffeine !== "none"], liquorice:["Liquorice",/liquorice|licorice|regaliz|alcaçuz/i], chamomile:["Chamomile",/chamomile|camomile|manzanilla|camomila/i],
+  hibiscus:["Hibiscus",/hibiscus|hibisco|karkad/i], turmeric:["Turmeric",/turmeric|curcuma|cúrcuma/i], ashwagandha:["Ashwagandha",/ashwagandha/i], valerian:["Valerian",/valerian/i] };
 
-// ---------- saved data (a file in the installed app, this browser otherwise) ----------
-const pc = window.desktop; // only there in the installed app
-const KEY = "tea-tracker-v1";
-let store = load();
-function clean(d) {
-  const out = { teas:{}, avoid:[] }, num = v => Math.min(999, Math.max(0, Math.floor(Number(v)) || 0));
-  for (const [id, s] of Object.entries(d && d.teas || {})) if (Object.hasOwn(BY, id) && s && typeof s === "object")
-    out.teas[id] = { counted:!!s.counted, boxes:num(s.boxes), loose:num(s.loose), fav:!!s.fav, rating:Math.min(5, num(s.rating)),
-      notes:typeof s.notes === "string" ? s.notes.slice(0, 2000) : "", last:Number(s.last) > 0 ? Number(s.last) : 0 };
-  if (d && Array.isArray(d.avoid)) out.avoid = d.avoid.filter(k => Object.hasOwn(AVOID, k));
-  return out;
+// ---------- saved data ----------
+// Installed app: a file on the PC. Phone: the PC over Wi-Fi, with a copy here for when it is out of reach. Browser: this browser.
+const KEY = "tea-tracker-v1", OUTBOX = "tea-tracker-outbox";
+const readLocal = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const writeLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+let store = TeaStore.clean(pc ? pc.load() : readLocal(KEY));
+let outbox = onPhone ? TeaStore.clean(readLocal(OUTBOX)) : null;
+let phoneKey = "", phoneRev = "", phoneOnline = null, syncing = false, syncTimer;
+if (onPhone) {
+  const m = location.hash.match(/k=([a-f0-9]{32})/);
+  if (m) writeLocal("tea-key", m[1]);
+  phoneKey = readLocal("tea-key") || "";
 }
-function load() { try { return clean(JSON.parse(pc ? pc.load() : localStorage.getItem(KEY))); } catch { return clean(null); } }
-function save() { try { const text = JSON.stringify(store); if (!pc) localStorage.setItem(KEY, text); else if (!pc.save(text)) throw 0; } catch { toast("That could not be saved. Download a backup from the Count page."); } }
-const my = id => store.teas[id] || { counted:false, boxes:0, loose:0, fav:false, rating:0, notes:"", last:0 };
-function update(id, change) { store.teas[id] = { ...my(id), ...change }; save(); }
+// on the phone the key stays in the address, so an icon on the home screen keeps working
+const setHash = () => history.replaceState(null, "", "#" + ui.tab + (phoneKey ? "&k=" + phoneKey : ""));
+function commit(patch) { // patch: { kind: { id: record } }
+  TeaStore.merge(store, patch);
+  let ok;
+  if (pc) ok = pc.save(patch);
+  else { ok = writeLocal(KEY, store); if (onPhone) { TeaStore.merge(outbox, patch); writeLocal(OUTBOX, outbox); clearTimeout(syncTimer); syncTimer = setTimeout(phoneSync, 400); } }
+  if (!ok && !onPhone) toast("That could not be saved. Download a backup from the Count page.");
+  rebuild();
+}
+const stamp = (kind, id, rec) => ({ ...rec, m:Math.max(Date.now(), (store[kind][id] ? store[kind][id].m : 0) + 1) });
+const put = (kind, id, rec) => commit({ [kind]:{ [id]:stamp(kind, id, rec) } });
+const drop = (kind, id) => put(kind, id, { gone:true });
+const live = kind => Object.entries(store[kind]).filter(([, r]) => !r.gone);
+const newId = p => p + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const remember = pairs => { const old = pairs.map(([k, id]) => [k, id, store[k][id] && structuredClone(store[k][id])]); return () => { const p = {}; for (const [k, id, r] of old) (p[k] ||= {})[id] = stamp(k, id, r || { gone:true }); commit(p); refresh(); }; };
+
+function showPhoneState() { const e = $("#offline"); e.hidden = phoneOnline !== false; e.textContent = phoneKey ? "Not connected to your PC. Changes are kept here and sent when it’s back." : "Scan the QR code in Tea Tracker on your PC to connect."; }
+async function phoneSync() {
+  if (!phoneKey) { phoneOnline = false; return showPhoneState(); }
+  if (syncing) { clearTimeout(syncTimer); syncTimer = setTimeout(phoneSync, 700); return; }
+  syncing = true;
+  try {
+    const headers = { "X-Tea-Key":phoneKey }, waiting = TeaStore.KINDS.some(k => Object.keys(outbox[k]).length), signal = () => AbortSignal.timeout(12000);
+    let r = await fetch("/rev", { headers, cache:"no-store", signal:signal() }); if (!r.ok) throw r.status;
+    if (waiting || await r.text() !== phoneRev) {
+      const sent = structuredClone(outbox);
+      r = await fetch("/sync", { method:"POST", headers, body:JSON.stringify(sent), signal:signal() }); if (!r.ok) throw r.status;
+      const d = await r.json(); phoneRev = String(d.rev);
+      for (const k of TeaStore.KINDS) for (const [id, x] of Object.entries(sent[k])) if (outbox[k][id] && outbox[k][id].m === x.m) delete outbox[k][id];
+      writeLocal(OUTBOX, outbox); arrived(d.store);
+    }
+    phoneOnline = true;
+  } catch { phoneOnline = false; }
+  syncing = false; showPhoneState();
+}
+function arrived(other) { if (TeaStore.merge(store, TeaStore.clean(other))) { if (!pc) writeLocal(KEY, store); rebuild(); refresh(true); } }
+
+// ---------- teas: the built-in list plus your own ----------
+let TEAS, BY;
+function rebuild() {
+  TEAS = [...window.TEAS, ...live("custom").map(([id, r]) => ({ ...r, id, custom:true, have:"box", source:"own", brew:r.minutes ? r.minutes + " min" : "", solo:r.ingredients.some(i => /ashwagandha|valerian|pennyroyal|poleo/i.test(i)) || /poleo/i.test(r.name) }))];
+  BY = Object.assign(Object.create(null), Object.fromEntries(TEAS.map(t => [t.id, t])));
+}
+rebuild();
+const BLANK = { counted:false, boxes:0, loose:0, fav:false, rating:0, notes:"", last:0, best:null, hidden:false, photo:"" };
+const my = id => { const r = store.teas[id]; return r && !r.gone ? r : BLANK; };
+const update = (id, change) => put("teas", id, { ...my(id), ...change });
+const settings = () => ({ avoid:[], caffeineUntil:0, ...store.settings.main });
 const total = t => my(t.id).boxes * (t.pack || 0) + my(t.id).loose;
-const inStock = t => !my(t.id).counted || total(t) > 0;
+const inStock = t => !my(t.id).hidden && (!my(t.id).counted || total(t) > 0);
 const bags = n => n + (n === 1 ? " bag" : " bags");
 const leftText = t => !my(t.id).counted ? "Not counted" : total(t) ? bags(total(t)) + " left" : "Ran out";
 const isLow = t => my(t.id).counted && total(t) <= 3;
+const liked = t => my(t.id).fav || my(t.id).rating >= 4;
 
-function drink(ids) {
-  const before = structuredClone(store.teas);
+// best-before
+const bestOf = t => my(t.id).best ?? t.best ?? "";
+const daysLeft = t => { const b = bestOf(t); return b ? Math.round((new Date(b + "T12:00") - new Date().setHours(12, 0, 0, 0)) / DAY) : Infinity; };
+const useSoon = t => inStock(t) && daysLeft(t) <= 60;
+const shortDate = d => new Date(d).toLocaleDateString("en-GB", { day:"numeric", month:"short", year:"numeric" });
+const bestText = t => { const n = daysLeft(t); return n < 0 ? "Past best-before" : n === 0 ? "Best before today" : n === 1 ? "Best before tomorrow" : n <= 60 ? `Use within ${n} days` : ""; };
+
+// caffeine cut-off
+let caffeineAnyway = false;
+const isLate = () => { const until = settings().caffeineUntil, h = new Date().getHours(); return !!until && !caffeineAnyway && (h >= until || h < 5); };
+const tooLate = t => isLate() && !["none", "trace"].includes(t.caffeine);
+const allowed = t => settings().avoid.every(k => { const test = AVOID[k][1]; return typeof test === "function" ? !test(t) : !test.test(t.name) && !t.ingredients.some(i => test.test(i)); });
+const fits = t => inStock(t) && allowed(t) && !tooLate(t);
+
+// ---------- drinking ----------
+const minutesFor = t => {
+  if (t.type === "Cold brew" || /cold water/i.test(t.brew || "")) return 0;
+  const m = brew(t).text.match(/(\d+)(?:–(\d+))?\s*min/); return m ? Math.round((+m[1] + +(m[2] || m[1])) / 2) : 0; // instant coffee needs no timer
+};
+function drink(ids, mixName) {
+  ids = ids.filter(id => BY[id]); if (!ids.length) return;
+  const entry = newId("d"), undo = remember([...ids.map(id => ["teas", id]), ["diary", entry]]), patch = { teas:{}, diary:{ [entry]:stamp("diary", entry, { at:Date.now(), teas:ids, mix:mixName || "" }) } };
   let uncounted = false;
   for (const id of ids) {
     const s = my(id), t = BY[id], c = { last:Date.now() };
     if (!s.counted) uncounted = true;
     else if (s.loose > 0) c.loose = s.loose - 1;
-    else if (s.boxes > 0) { c.boxes = s.boxes - 1; c.loose = t.pack - 1; }
-    update(id, c);
+    else if (s.boxes > 0 && t.pack) { c.boxes = s.boxes - 1; c.loose = t.pack - 1; }
+    patch.teas[id] = stamp("teas", id, { ...s, ...c });
   }
-  render(); if (sheet.open) openTea(sheet.dataset.id);
-  const msg = uncounted ? "Enjoy! Count your teas to keep track of what’s left." : "Enjoy! " + ids.map(id => BY[id].name + ": " + leftText(BY[id]).toLowerCase()).join(". ") + ".";
-  toast(msg, () => { store.teas = before; save(); render(); if (sheet.open) openTea(sheet.dataset.id); });
+  commit(patch);
+  const mins = ids.map(id => minutesFor(BY[id])).filter(Boolean), real = ids.some(id => ["Green", "Black", "White"].includes(BY[id].type));
+  if (mins.length) startTimer(real ? Math.min(...mins) : Math.max(...mins), mixName || BY[ids[0]].name);
+  refresh();
+  toast(uncounted ? "Enjoy! Count your teas to keep track of what’s left." : "Enjoy! " + ids.map(id => BY[id].name + ": " + leftText(BY[id]).toLowerCase()).join(". ") + ".", () => { stopTimer(); undo(); });
 }
 let toastTimer;
 function toast(msg, undo) {
   const el = $("#toast"); el.textContent = msg;
-  if (undo) { const b = document.createElement("button"); b.textContent = "Undo"; b.onclick = () => { el.classList.remove("show"); undo(); }; el.append(b); }
-  (sheet.open ? sheet : document.body).append(el);
-  el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 7000);
+  if (undo) { const b = document.createElement("button"); b.textContent = "Undo"; b.onclick = e => { e.stopPropagation(); el.classList.remove("show"); undo(); }; el.append(b); }
+  floatHere(); el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 7000);
+}
+const floatHere = () => (sheet.open ? sheet : document.body).append($("#float")); // an open dialog covers everything else
+
+// ---------- brewing timer ----------
+let timer = null, sound;
+function beep() {
+  if (!sound) return;
+  for (let i = 0; i < 3; i++) {
+    const o = sound.createOscillator(), g = sound.createGain(), at = sound.currentTime + i * .28;
+    o.frequency.value = [660, 784, 988][i]; o.connect(g); g.connect(sound.destination);
+    g.gain.setValueAtTime(.0001, at); g.gain.exponentialRampToValueAtTime(.3, at + .02); g.gain.exponentialRampToValueAtTime(.0001, at + .26); o.start(at); o.stop(at + .28);
+  }
+}
+function startTimer(min, name) {
+  try { sound ||= new AudioContext(); sound.resume(); } catch {}
+  clearInterval(timer && timer.tick);
+  timer = { end:Date.now() + min * 60000, name, rings:0, tick:setInterval(tick, 500) }; tick();
+}
+function stopTimer() { if (timer) clearInterval(timer.tick); timer = null; $("#timer").hidden = true; document.title = "Tea Tracker"; }
+function tick() {
+  const left = Math.ceil((timer.end - Date.now()) / 1000), el = $("#timer"), done = left <= 0, clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  if (el.hidden || el.dataset.done !== String(done)) {
+    el.dataset.done = done; el.hidden = false; floatHere();
+    el.innerHTML = `<span><b id="clock"></b> <span>${esc(timer.name)}</span></span><button class="btn" data-more>+1 min</button><button class="btn" data-stop>${done ? "OK" : "Stop"}</button>`;
+  }
+  const text = done ? "Your tea is ready!" : clock; if ($("#clock").textContent !== text) $("#clock").textContent = text;
+  document.title = done ? "Tea is ready!" : clock + " Tea Tracker";
+  if (done && timer.rings < 5 && Date.now() - timer.end >= timer.rings * 4000) {
+    if (!timer.rings) { if (pc) { pc.teaReady(); try { new Notification("Your tea is ready", { body:timer.name, silent:true }); } catch {} } if (navigator.vibrate) navigator.vibrate([300, 150, 300]); }
+    timer.rings++; beep();
+  }
 }
 
 // ---------- small pieces ----------
-const pic = t => `<img class="pic ${OFFICIAL.has(t.id) ? "" : "own"}" src="${OFFICIAL.has(t.id) ? "product-images" : "images"}/${t.id}.jpg" alt="" loading="lazy">`;
-function cup(t) { // the cup fills up with the amount of caffeine
-  const [label, fill] = CAFFEINE[t.caffeine], h = 13 * fill;
-  return `<span class="cup small"><svg viewBox="0 0 22 20" aria-hidden="true"><clipPath id="c"><path d="M2 3h14v8a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5z"/></clipPath><rect x="2" y="${16 - h}" width="14" height="${h}" fill="var(--tea)" clip-path="url(#c)"/><path d="M2 3h14v8a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5zM16 5h1.500a3 3 0 0 1 0 6H16" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>${label}</span>`;
+function pic(t) {
+  const own = my(t.id).photo;
+  if (!own && t.custom) return `<span class="pic none" aria-hidden="true">${cupIcon(CAFFEINE[t.caffeine][1])}</span>`;
+  const official = !own && OFFICIAL.has(t.id);
+  return `<img class="pic ${official ? "" : "own"}" src="${own || (official ? "product-images" : "images") + "/" + t.id + ".jpg"}" alt="" loading="lazy">`;
 }
-const brew = t => t.brew ? { text:t.brew } : { general:true, text:{ Green:"About 80 °C, 2–3 min", White:"About 80 °C, 2–4 min", Black:"Freshly boiled water, 3–5 min", Coffee:"Just-boiled water, about 4 min, then squeeze the bag" }[t.type] || "Freshly boiled water, covered, 5–8 min" };
-const cautions = t => window.CAUTIONS.filter(c => t.ingredients.some(i => c.match.test(i)));
-const card = t => `<button class="card ${inStock(t) ? "" : "out"}" data-open="${t.id}">${pic(t)}<span class="txt"><span class="small soft">${esc(t.brand)}${my(t.id).fav ? ' <span class="fav" title="Favorite">♥</span>' : ""}</span><h3>${esc(t.name)}</h3><span class="foot small"><span class="left ${isLow(t) ? "low" : ""}">${leftText(t)}</span></span>${cup(t)}</span></button>`;
-const allowed = t => store.avoid.every(k => { const test = AVOID[k][1]; return typeof test === "function" ? !test(t) : !t.ingredients.some(i => test.test(i)); });
-const avoidBox = () => `<fieldset class="avoid small"><legend class="soft">Leave out teas with:</legend>${Object.entries(AVOID).map(([k, v]) => `<label><input type="checkbox" data-avoid="${k}" ${store.avoid.includes(k) ? "checked" : ""}>${v[0]}</label>`).join("")}</fieldset>`;
-const moodButtons = (current, all) => `<div class="moods">${all ? `<button style="grid-column:1/-1" data-mood="" aria-pressed="${!current}">All mixes<span>Everything you can make</span></button>` : ""}${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" aria-pressed="${k === current}">${v[0]}<span>${v[1]}</span></button>`).join("")}</div>`;
+const cupIcon = fill => `<svg viewBox="0 0 22 20" aria-hidden="true"><clipPath id="c"><path d="M2 3h14v8a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5z"/></clipPath><rect x="2" y="${16 - 13 * fill}" width="14" height="${13 * fill}" fill="var(--tea)" clip-path="url(#c)"/><path d="M2 3h14v8a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5zM16 5h1.500a3 3 0 0 1 0 6H16" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>`;
+const cup = t => `<span class="cup small">${cupIcon(CAFFEINE[t.caffeine][1])}${CAFFEINE[t.caffeine][0]}</span>`; // the cup fills up with the amount of caffeine
+const brew = t => t.brew ? { text:t.brew } : { general:true, text:{ Green:"About 80 °C, 2–3 min", White:"About 80 °C, 2–4 min", Black:"Freshly boiled water, 3–5 min", Coffee:"Just-boiled water, about 4 min, then squeeze the bag", "Cold brew":"Cold water; leave it until it tastes right" }[t.type] || "Freshly boiled water, covered, 5–8 min" };
+const cautions = t => window.CAUTIONS.filter(c => t.ingredients.some(i => c.match.test(i)) || (t.custom && c.match.test(t.name)));
+const bestBadge = t => inStock(t) && bestText(t) ? `<span class="small soon">${bestText(t)}</span>` : "";
+const card = t => `<button class="card ${inStock(t) ? "" : "out"}" data-open="${t.id}">${pic(t)}<span class="txt"><span class="small soft">${esc(t.brand)}${my(t.id).fav ? ' <span class="fav" title="Favorite">♥</span>' : ""}</span><h3>${esc(t.name)}</h3><span class="foot small"><span class="left ${isLow(t) ? "low" : ""}">${my(t.id).hidden ? "Hidden" : leftText(t)}</span></span>${bestBadge(t)}${cup(t)}</span></button>`;
+const optionList = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(l)}</option>`).join("");
+const hours = [["0", "any time"], ...[12,13,14,15,16,17,18,19,20,21].map(h => [h, h + ":00"])];
+const avoidBox = () => `<div class="rules small"><fieldset class="avoid"><legend class="soft">Leave out teas with:</legend>${Object.entries(AVOID).map(([k, v]) => `<label><input type="checkbox" data-avoid="${k}" ${settings().avoid.includes(k) ? "checked" : ""}>${v[0]}</label>`).join("")}</fieldset>
+  <label class="soft">Suggest caffeine until <select data-until>${optionList(hours, settings().caffeineUntil)}</select></label>
+  ${isLate() ? `<p>It’s past your caffeine time, so those teas are left out. <button class="link" data-anyway>Show them anyway</button></p>` : ""}</div>`;
+const moodButtons = (current, all) => `<div class="moods">${all ? `<button class="wide" data-mood="" aria-pressed="${!current}">All mixes<span>Everything you can make</span></button>` : ""}${Object.entries(MOODS).map(([k, v]) => `<button data-mood="${k}" aria-pressed="${k === current}">${v[0]}<span>${v[1]}</span></button>`).join("")}</div>`;
+const stars = (n, attr) => `<div class="stars">${[1,2,3,4,5].map(i => `<button data-rate="${i}" ${attr} class="${i <= n ? "on" : ""}" aria-label="${i} out of 5" aria-pressed="${i === n}">★</button>`).join("")}</div>`;
 
-// ---------- views ----------
+// ---------- My teas ----------
 const hour = new Date().getHours();
 const ui = { tab:"shelf", q:"", type:"", mood:"", brand:"", stock:"", sort:"brand",
-  pickMood: hour >= 20 || hour < 5 ? "night" : hour < 11 ? "energy" : hour < 16 ? "focus" : "calm", pick:null, mixMood:"", invented:null };
+  pickMood: hour >= 20 || hour < 5 ? "night" : hour < 11 ? "energy" : hour < 16 ? "focus" : "calm", pick:null, mixMood:"", invented:null, days:14, phone:null };
+const shown = () => TEAS.filter(t => !my(t.id).hidden);
 
 function shelf() {
-  const counted = TEAS.filter(t => my(t.id).counted), opts = (list, cur) => list.map(x => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("");
+  const all = shown(), counted = all.filter(t => my(t.id).counted), names = f => [...new Set(TEAS.map(f))].sort((a, b) => a.localeCompare(b)).map(x => [x, x]);
   main.innerHTML = `<div class="head"><div><h1>My teas</h1><p class="soft">${TEAS.filter(inStock).length} kinds on the shelf${counted.length ? `, ${bags(counted.reduce((n, t) => n + total(t), 0))} counted` : ""}</p></div>
-    ${counted.length < TEAS.length ? `<button class="btn" data-tab="count">Count ${counted.length ? "the other " + (TEAS.length - counted.length) : "my teas"}</button>` : ""}</div>
+    <div class="row">${counted.length < all.length ? `<button class="btn" data-tab="count">Count ${counted.length ? "the other " + (all.length - counted.length) : "my teas"}</button>` : ""}<button class="btn main" data-new>Add a tea</button></div></div>
   <div class="filters"><input type="search" id="q" placeholder="Search name, brand or ingredient" aria-label="Search" value="${esc(ui.q)}">
-    <select data-f="mood" aria-label="Good for"><option value="">Good for anything</option>${Object.entries(MOODS).map(([k, v]) => `<option value="${k}" ${k === ui.mood ? "selected" : ""}>${v[0]}</option>`).join("")}</select>
-    <select data-f="type" aria-label="Type"><option value="">All types</option>${opts([...new Set(TEAS.map(t => t.type))].sort(), ui.type)}</select>
-    <select data-f="brand" aria-label="Brand"><option value="">All brands</option>${opts([...new Set(TEAS.map(t => t.brand))].sort(), ui.brand)}</select>
-    <select data-f="stock" aria-label="Show">${[["","Everything"],["in","In stock"],["low","Running low"],["out","Ran out"],["fav","Favorites"],["free","Caffeine-free"],["check","Not fully confirmed"]].map(([v, l]) => `<option value="${v}" ${v === ui.stock ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <select data-f="sort" aria-label="Sort">${[["brand","Sort by brand"],["name","Sort by name"],["caffeine","Most caffeine first"],["least","Fewest bags first"],["rating","Best rated first"]].map(([v, l]) => `<option value="${v}" ${v === ui.sort ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <select data-f="mood" aria-label="Good for">${optionList([["", "Good for anything"], ...Object.entries(MOODS).map(([k, v]) => [k, v[0]])], ui.mood)}</select>
+    <select data-f="type" aria-label="Type">${optionList([["", "All types"], ...names(t => t.type)], ui.type)}</select>
+    <select data-f="brand" aria-label="Brand">${optionList([["", "All brands"], ...names(t => t.brand)], ui.brand)}</select>
+    <select data-f="stock" aria-label="Show">${optionList([["","Everything"],["in","In stock"],["soon","Use soon"],["low","Running low"],["out","Ran out"],["fav","Favorites"],["free","Caffeine-free"],["check","Not fully confirmed"],["hidden","Hidden"]], ui.stock)}</select>
+    <select data-f="sort" aria-label="Sort">${optionList([["brand","Sort by brand"],["name","Sort by name"],["best","Best-before first"],["caffeine","Most caffeine first"],["least","Fewest bags first"],["rating","Best rated first"]], ui.sort)}</select></div>
   <div id="results"></div>`;
   results();
 }
 function results() {
   const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const stock = { in:inStock, low:t => isLow(t) && total(t) > 0, out:t => !inStock(t), fav:t => my(t.id).fav, free:t => t.caffeine === "none", check:t => t.source === "check" };
+  const stock = { in:inStock, soon:useSoon, low:t => isLow(t) && total(t) > 0, out:t => my(t.id).counted && !total(t), fav:t => my(t.id).fav, free:t => t.caffeine === "none", check:t => t.source === "check", hidden:t => my(t.id).hidden };
   const list = TEAS.filter(t => {
     const text = [t.brand, t.name, t.type, ...t.ingredients].join(" ").toLowerCase();
-    return words.every(w => text.includes(w)) && (!ui.type || t.type === ui.type) && (!ui.brand || t.brand === ui.brand) && (!ui.mood || t.moods[ui.mood]) && (!ui.stock || stock[ui.stock](t));
+    return my(t.id).hidden === (ui.stock === "hidden") && words.every(w => text.includes(w)) && (!ui.type || t.type === ui.type) && (!ui.brand || t.brand === ui.brand) && (!ui.mood || t.moods[ui.mood]) && (!ui.stock || stock[ui.stock](t));
   });
-  const left = t => my(t.id).counted ? total(t) : 1e6, sorts = { name:(a, b) => a.name.localeCompare(b.name), caffeine:(a, b) => CAFFEINE[b.caffeine][1] - CAFFEINE[a.caffeine][1], least:(a, b) => left(a) - left(b), rating:(a, b) => my(b.id).rating - my(a.id).rating };
+  const left = t => my(t.id).counted ? total(t) : 1e6, date = t => bestOf(t) || "9999";
+  const sorts = { name:(a, b) => a.name.localeCompare(b.name), caffeine:(a, b) => CAFFEINE[b.caffeine][1] - CAFFEINE[a.caffeine][1], least:(a, b) => left(a) - left(b), rating:(a, b) => my(b.id).rating - my(a.id).rating, best:(a, b) => date(a).localeCompare(date(b)) };
   if (sorts[ui.sort]) list.sort(sorts[ui.sort]); else if (ui.mood) list.sort((a, b) => b.moods[ui.mood] - a.moods[ui.mood]);
   $("#results").innerHTML = list.length ? `<div class="grid">${list.map(card).join("")}</div>` : `<p class="empty">No teas match. Try a shorter search or clear a filter.</p>`;
 }
 
+// ---------- What should I drink? ----------
 function weighted(list, weight) {
   let r = Math.random() * list.reduce((n, x) => n + weight(x), 0);
   return list.find(x => (r -= weight(x)) <= 0) || list[list.length - 1];
 }
-const candidates = mood => TEAS.filter(t => t.moods[mood] && inStock(t) && allowed(t));
-const weightFor = mood => t => t.moods[mood] ** 3 * (my(t.id).fav ? 1.6 : 1) * (my(t.id).rating ? my(t.id).rating / 3 : 1) * (Date.now() - my(t.id).last < 864e5 ? .3 : 1);
+const candidates = mood => TEAS.filter(t => t.moods[mood] && fits(t) && !(mood === "night" && t.caffeine !== "none"));
+const taste = t => [1, .1, .4, 1, 2, 3][my(t.id).rating] * (my(t.id).fav ? 1.6 : 1);
+const hurry = t => { const n = daysLeft(t); return n <= 30 ? 3 : n <= 90 ? 1.8 : 1; };
+const weightFor = mood => t => t.moods[mood] ** 3 * taste(t) * hurry(t) * (Date.now() - my(t.id).last < DAY ? .3 : 1);
 function choose(skip) {
   const all = candidates(ui.pickMood), list = all.length > 1 ? all.filter(t => t.id !== skip) : all;
   ui.pick = list.length ? weighted(list, weightFor(ui.pickMood)).id : null;
@@ -118,16 +233,19 @@ function choose(skip) {
 function pick() {
   const list = candidates(ui.pickMood);
   if (!list.some(t => t.id === ui.pick)) choose();
-  const t = BY[ui.pick], strong = t ? cautions(t).filter(c => c.strong) : [];
-  const others = list.filter(x => x !== t).sort((a, b) => b.moods[ui.pickMood] - a.moods[ui.pickMood] || (my(b.id).fav - my(a.id).fav)).slice(0, 6);
+  const t = BY[ui.pick], strong = t ? cautions(t).filter(c => c.strong) : [], w = weightFor(ui.pickMood);
+  const others = list.filter(x => x !== t).sort((a, b) => w(b) - w(a)).slice(0, 6);
+  const soon = TEAS.filter(x => useSoon(x) && allowed(x) && !tooLate(x) && x !== t).sort((a, b) => daysLeft(a) - daysLeft(b)).slice(0, 6);
   main.innerHTML = `<h1>What should I drink?</h1>${moodButtons(ui.pickMood)}${avoidBox()}` + (t ? `
-  <section class="hero">${pic(t)}<div class="body"><div><p class="soft">${esc(t.brand)}</p><h2>${esc(t.name)}</h2></div><p>${esc(t.about)}</p>
-    <div class="row">${cup(t)}<span class="small left ${isLow(t) ? "low" : ""}">${leftText(t)}</span></div><p class="small"><b>Brew:</b> ${esc(brew(t).text)}</p>
+  <section class="hero">${pic(t)}<div class="body"><div><p class="soft">${esc(t.brand)}</p><h2>${esc(t.name)}</h2></div><p>${esc(t.about || t.ingredients.join(", "))}</p>
+    <div class="row">${cup(t)}<span class="small left ${isLow(t) ? "low" : ""}">${leftText(t)}</span>${bestBadge(t)}</div><p class="small"><b>Brew:</b> ${esc(brew(t).text)}</p>
     ${strong.length ? `<div class="warn">${strong.map(c => esc(c.text)).join("<br>")}</div>` : ""}
-    <div class="row"><button class="btn main" data-drink="${t.id}">I’m having this</button><button class="btn" data-another>Pick another</button><button class="btn" data-open="${t.id}">Ingredients</button></div></div></section>
-  ${others.length ? `<section class="also"><h2>Also good for this</h2><div class="grid">${others.map(card).join("")}</div></section>` : ""}` : `<p class="empty">Nothing in stock fits. Try another mood, or untick something above.</p>`);
+    <div class="row"><button class="btn main" data-drink="${t.id}">I’m having this</button><button class="btn" data-another>Pick another</button><button class="btn" data-open="${t.id}">Ingredients</button></div></div></section>` : `<p class="empty">Nothing in stock fits. Try another mood, or change what’s left out above.</p>`) +
+  (soon.length ? `<section class="also"><h2>Use these first</h2><div class="grid">${soon.map(card).join("")}</div></section>` : "") +
+  (others.length ? `<section class="also"><h2>Also good for this</h2><div class="grid">${others.map(card).join("")}</div></section>` : "");
 }
 
+// ---------- Try a mix ----------
 const PAIRS = {
   "grassy+mint":"Mint takes the bitter edge off green, grassy flavours, like Moroccan tea.", "floral+mint":"Mint wakes up soft flowers so they don’t taste flat.",
   "citrus+mint":"Citrus and mint are both bright, so together they taste extra clean.", "fruit+mint":"Cool mint balances tart fruit. Try it iced.",
@@ -142,74 +260,186 @@ const PAIRS = {
 const pairKey = (a, b) => { for (const x of a.flavours) for (const y of b.flavours) { const k = [x, y].sort().join("+"); if (x !== y && PAIRS[k]) return k; } };
 const has = (t, re) => t.ingredients.some(i => re.test(i));
 function possible(mood) {
-  const list = TEAS.filter(t => !t.solo && inStock(t) && allowed(t)), out = [];
+  const list = TEAS.filter(t => !t.solo && fits(t)), out = [], known = [...MIXES, ...live("mixes").map(x => x[1])];
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
     const a = list[i], b = list[j], m = mood || Object.keys(a.moods).find(k => a.moods[k] >= 2 && b.moods[k]);
     if (!m || !a.moods[m] || !b.moods[m] || a.moods[m] + b.moods[m] < 4) continue;
-    if (has(a, /liquorice/i) && has(b, /liquorice/i)) continue;
+    if (m === "night" && (a.caffeine !== "none" || b.caffeine !== "none")) continue;
+    if (has(a, AVOID.liquorice[1]) && has(b, AVOID.liquorice[1])) continue;
     const key = pairKey(a, b);
-    if (key && !MIXES.some(x => x.teas.includes(a.id) && x.teas.includes(b.id))) out.push({ mood:m, teas:[a.id, b.id], why:PAIRS[key], score:a.moods[m] + b.moods[m] });
+    if (key && !known.some(x => x.teas.includes(a.id) && x.teas.includes(b.id))) out.push({ mood:m, teas:[a.id, b.id], why:PAIRS[key], score:(a.moods[m] + b.moods[m]) ** 2 * taste(a) * taste(b) * hurry(a) * hurry(b) });
   }
   return out;
 }
-const mixOk = m => m.teas.every(id => inStock(BY[id]) && allowed(BY[id]));
-const mixCard = (m, invented) => `<article class="mix ${invented ? "invent" : ""}"><div><h2>${invented ? "Try this one" : esc(m.name)}</h2><p class="small soft">${MOODS[m.mood][0]}${m.teas.some(id => BY[id].caffeine !== "none") ? "" : ", no caffeine"}</p></div>
-  <div class="pair">${m.teas.map(id => `<button data-open="${id}">${pic(BY[id])}<span>1 bag<br><b>${esc(BY[id].brand)} ${esc(BY[id].name)}</b></span></button>`).join("")}</div><p>${esc(m.why)}</p>${m.tip ? `<p class="small soft">${esc(m.tip)}</p>` : ""}
-  <div class="row"><button class="btn ${invented ? "main" : ""}" data-drink="${m.teas.join(",")}">I’m making this</button>${invented ? '<button class="btn" data-invent>Another idea</button>' : ""}</div></article>`;
+const mixOk = m => m.teas.every(id => BY[id] && fits(BY[id]));
+const pairHtml = m => `<div class="pair">${m.teas.map(id => BY[id] ? `<button data-open="${id}">${pic(BY[id])}<span>1 bag<br><b>${esc(BY[id].brand)} ${esc(BY[id].name)}</b></span></button>` : `<p class="small soft">A tea you deleted</p>`).join("")}</div>`;
+const mixSub = m => MOODS[m.mood][0] + (m.teas.some(id => !BY[id] || BY[id].caffeine !== "none") ? "" : ", no caffeine");
+const mixCard = (m, invented) => `<article class="mix ${invented ? "invent" : ""}"><div><h2>${invented ? "Try this one" : esc(m.name)}</h2><p class="small soft">${mixSub(m)}</p></div>${pairHtml(m)}<p>${esc(m.why)}</p>${m.tip ? `<p class="small soft">${esc(m.tip)}</p>` : ""}
+  <div class="row"><button class="btn ${invented ? "main" : ""}" data-drink="${m.teas.join(",")}" data-name="${esc(m.name || "")}">I’m making this</button>${invented ? '<button class="btn" data-invent>Another idea</button>' : ""}</div>
+  ${invented ? `<form class="row" data-form="mix"><input name="name" maxlength="60" required placeholder="Name it to keep it" aria-label="Name for this mix"><button class="btn">Save this mix</button></form>` : ""}</article>`;
+const myMixCard = ([id, m]) => { const missing = m.teas.filter(x => !BY[x] || !inStock(BY[x]));
+  return `<article class="mix"><div><h2>${esc(m.name)}</h2><p class="small soft">${mixSub(m)}</p></div>${pairHtml(m)}<p>${esc(m.why)}</p>${missing.length ? `<p class="small soon">You’re out of ${missing.map(x => BY[x] ? esc(BY[x].name) : "a deleted tea").join(" and ")}.</p>` : ""}${stars(m.rating, `data-mix="${id}" data-key="${id}"`)}
+  <div class="row"><button class="btn" data-drink="${m.teas.join(",")}" data-name="${esc(m.name)}" ${missing.length ? "disabled" : ""}>I’m making this</button><button class="btn" data-delmix="${id}">Delete</button></div></article>`; };
 function mix() {
-  const list = MIXES.filter(m => (!ui.mixMood || m.mood === ui.mixMood) && mixOk(m));
+  const list = MIXES.filter(m => (!ui.mixMood || m.mood === ui.mixMood) && mixOk(m)), mine = live("mixes").filter(([, m]) => !ui.mixMood || m.mood === ui.mixMood).sort((a, b) => b[1].rating - a[1].rating);
   if (ui.invented && !(mixOk(ui.invented) && (!ui.mixMood || ui.invented.mood === ui.mixMood))) ui.invented = null;
-  main.innerHTML = `<div class="head"><div><h1>Try a mix</h1><p class="soft">Only uses teas you have. Put both bags in a big mug or small pot, about 400 ml.</p></div>${ui.invented ? "" : '<button class="btn main" data-invent>Invent one for me</button>'}</div>
-  ${moodButtons(ui.mixMood, true)}${avoidBox()}${ui.invented ? mixCard(ui.invented, true) : ""}${list.length ? `<div class="mixes">${list.map(m => mixCard(m)).join("")}</div>` : `<p class="empty">No ready-made mixes fit. Try “Invent one for me”, or untick something above.</p>`}`;
+  main.innerHTML = `<div class="head"><div><h1>Try a mix</h1><p class="soft">Only suggests teas you have. Put both bags in a big mug or small pot, about 400 ml.</p></div>${ui.invented ? "" : '<button class="btn main" data-invent>Invent one for me</button>'}</div>
+  ${moodButtons(ui.mixMood, true)}${avoidBox()}${ui.invented ? mixCard(ui.invented, true) : ""}
+  ${mine.length ? `<section class="block"><h2>My mixes</h2><div class="mixes">${mine.map(myMixCard).join("")}</div></section><h2 class="block-title">Ready-made mixes</h2>` : ""}
+  ${list.length ? `<div class="mixes">${list.map(m => mixCard(m)).join("")}</div>` : `<p class="empty">No ready-made mixes fit. Try “Invent one for me”, or change what’s left out above.</p>`}`;
 }
 
-const stepper = (t, field, label) => `<div class="step"><span class="lab">${label}</span><button data-step="-1" data-id="${t.id}" data-field="${field}" aria-label="One less, ${esc(t.name)}">−</button><input type="number" min="0" max="999" inputmode="numeric" data-id="${t.id}" data-field="${field}" aria-label="${field === "boxes" ? "Full boxes" : "Single bags"}, ${esc(t.brand)} ${esc(t.name)}" value="${my(t.id).counted ? my(t.id)[field] : ""}" placeholder="–"><button data-step="1" data-id="${t.id}" data-field="${field}" aria-label="One more, ${esc(t.name)}">+</button></div>`;
+// ---------- Diary ----------
+const startOfDay = d => new Date(d).setHours(0, 0, 0, 0);
+const weekStart = (back = 0) => { const d = new Date(startOfDay(Date.now())); d.setDate(d.getDate() - (d.getDay() + 6) % 7 - 7 * back); return +d; };
+const cups = n => n + (n === 1 ? " cup" : " cups");
+function diary() {
+  const all = live("diary").map(([id, r]) => ({ id, ...r })).sort((a, b) => b.at - a.at), between = (a, b) => all.filter(x => x.at >= a && x.at < b).length;
+  const tally = {}; all.forEach(x => x.teas.forEach(id => { if (BY[id]) tally[id] = (tally[id] || 0) + 1; }));
+  const top = Object.entries(tally).sort((a, b) => b[1] - a[1]).slice(0, 5), days = new Map();
+  for (const x of all) { const d = startOfDay(x.at); if (!days.has(d)) days.set(d, []); days.get(d).push(x); }
+  const list = [...days].slice(0, ui.days), today = startOfDay(Date.now()), dayName = d => d === today ? "Today" : Math.round((today - d) / DAY) === 1 ? "Yesterday" : new Date(d).toLocaleDateString("en-GB", { weekday:"long", day:"numeric", month:"long" });
+  main.innerHTML = `<h1>Tea diary</h1>` + (all.length ? `<div class="facts"><div><b>${cups(between(weekStart(), Infinity))}</b><span>this week</span></div><div><b>${cups(between(weekStart(1), weekStart()))}</b><span>last week</span></div><div><b>${cups(all.length)}</b><span>since ${shortDate(all[all.length - 1].at)}</span></div></div>
+  <div class="columns"><section>${list.map(([d, xs]) => `<h2>${dayName(d)}</h2><div class="list">${xs.map(x => `<div class="entry"><time class="soft">${new Date(x.at).toLocaleTimeString("en-GB", { hour:"2-digit", minute:"2-digit" })}</time><div>${x.mix ? `<b>${esc(x.mix)}</b><br>` : ""}${x.teas.map(id => BY[id] ? `<button class="link" data-open="${id}">${esc(BY[id].brand)} ${esc(BY[id].name)}</button>` : "A tea you deleted").join(" + ")}</div><button class="btn small" data-deldiary="${x.id}" aria-label="Remove this cup">Remove</button></div>`).join("")}</div>`).join("")}
+  ${days.size > ui.days ? '<button class="btn" data-older>Show older days</button>' : ""}</section>
+  <section><h2>What you drink most</h2><div class="list">${top.map(([id, n]) => `<div class="entry two"><button class="link" data-open="${id}">${esc(BY[id].brand)} ${esc(BY[id].name)}</button><span>${cups(n)}</span></div>`).join("")}</div></section></div>` : `<p class="empty">Nothing here yet. Press “I’m having this” on any tea or mix and it’s written down here.</p>`);
+}
+
+// ---------- Shopping list ----------
+function shopItems() {
+  const rec = id => { const r = store.shop[id]; return r && !r.gone ? r : null; };
+  const auto = TEAS.filter(t => !my(t.id).hidden && liked(t) && isLow(t) && !rec(t.id)).map(t => ({ id:t.id, tea:t, auto:true }));
+  return [...auto, ...live("shop").filter(([id, r]) => !r.off && (BY[id] || r.text)).map(([id, r]) => ({ id, tea:BY[id], text:r.text }))];
+}
+const shopText = () => "Tea shopping list\n" + shopItems().map(x => "- " + (x.tea ? x.tea.brand + " " + x.tea.name : x.text)).join("\n");
+function shop() {
+  const items = shopItems();
+  main.innerHTML = `<div class="head"><div><h1>Shopping list</h1><p class="soft">Favorites and teas you rated 4 or 5 are added when 3 bags or fewer are left.</p></div>${items.length ? `<div class="row"><button class="btn" data-copy>Copy the list</button>${pc ? '<button class="btn" data-listqr>Show as QR code</button>' : ""}</div>` : ""}</div>
+  <form class="row block" data-form="shop"><input name="text" maxlength="80" required placeholder="Something else to buy" aria-label="Something else to buy"><button class="btn">Add</button></form><div id="listqr"></div>
+  ${items.length ? `<div class="list">${items.map(x => `<div class="item shop">${x.tea ? pic(x.tea) : "<span></span>"}<div>${x.tea ? `<span class="small soft">${esc(x.tea.brand)}</span><h3>${esc(x.tea.name)}</h3><span class="small soft">${leftText(x.tea)}${x.auto ? ", added automatically" : ""}</span>` : `<h3>${esc(x.text)}</h3>`}</div><div class="row"><button class="btn" data-bought="${x.id}">${x.tea && x.tea.pack ? "Bought a box" : "Bought"}</button><button class="btn" data-offlist="${x.id}">Remove</button></div></div>`).join("")}</div>` : `<p class="empty">Nothing to buy. Open any tea and press “Add to shopping list”.</p>`}`;
+}
+
+// ---------- Count ----------
+const stepper = (t, field, label) => `<div class="step"><span class="lab">${label}</span><button type="button" data-step="-1" data-id="${t.id}" data-field="${field}" aria-label="One less, ${esc(t.name)}">−</button><input type="number" min="0" max="999" inputmode="numeric" data-id="${t.id}" data-field="${field}" aria-label="${field === "boxes" ? "Full boxes" : "Single bags"}, ${esc(t.brand)} ${esc(t.name)}" value="${my(t.id).counted ? my(t.id)[field] : ""}" placeholder="–"><button type="button" data-step="1" data-id="${t.id}" data-field="${field}" aria-label="One more, ${esc(t.name)}">+</button></div>`;
 const steppers = t => (t.pack ? stepper(t, "boxes", `Full boxes<br>(${t.pack} bags)`) : "<span></span>") + stepper(t, "loose", "Single bags");
-const countHead = () => { const c = TEAS.filter(t => my(t.id).counted); return `${c.length} of ${TEAS.length} counted, ${bags(c.reduce((n, t) => n + total(t), 0))} in total`; };
+const countHead = () => { const a = shown(), c = a.filter(t => my(t.id).counted); return `${c.length} of ${a.length} counted, ${bags(c.reduce((n, t) => n + total(t), 0))} in total`; };
 function count() {
+  const where = pc ? "Everything is saved on this computer and stays there when the app updates." : onPhone ? "This is saved on your PC." : "Everything is saved in this browser on this computer.";
   main.innerHTML = `<div class="head"><div><h1>Count my teas</h1><p class="soft">For an open box, count what’s left as single bags. Type 0 if you ran out.</p><p id="sum"><b>${countHead()}</b></p></div>
     <div class="row"><button class="btn" data-export>Download backup</button><button class="btn" data-import>Load backup</button><input type="file" id="file" accept=".json,application/json" hidden></div></div>
-  <div class="list">${TEAS.map(t => `<div class="item">${pic(t)}<div><span class="small soft">${esc(t.brand)}</span><h3>${esc(t.name)}</h3></div>${steppers(t)}<span class="total small left" data-total="${t.id}">${leftText(t)}</span></div>`).join("")}</div>
-  <p class="small soft" style="margin-top:16px">${pc ? "Counts, notes and ratings are saved on this computer and stay there when the app updates. Download a backup now and then." : "Counts, notes and ratings are saved in this browser on this computer. Download a backup now and then, and before clearing your browser data."}</p>${pc ? `<p class="small soft row" style="margin-top:8px"><span id="version">${versionText()}</span><button class="btn" data-check>Check for updates</button></p>` : ""}`;
+  <div class="list">${shown().map(t => `<div class="item">${pic(t)}<div><span class="small soft">${esc(t.brand)}</span><h3>${esc(t.name)}</h3></div>${steppers(t)}<span class="total small left" data-total="${t.id}">${leftText(t)}</span></div>`).join("")}</div>
+  <p class="small soft gap">${where} Download a backup now and then.</p>${pc ? `<p class="small soft row gap"><span id="version">${versionText()}</span><button class="btn" data-check>Check for updates</button></p>` : ""}`;
 }
 function setCount(id, field, value) {
-  update(id, { counted:true, [field]:Math.min(999, Math.max(0, Math.floor(Number(value)) || 0)) });
-  document.querySelectorAll(`input[data-id="${id}"]`).forEach(i => { if (i !== document.activeElement || i.dataset.field !== field || value === "") i.value = my(id)[i.dataset.field]; });
+  const change = { counted:true, [field]:Math.min(999, Math.max(0, Math.floor(Number(value)) || 0)) }, s = { ...my(id), ...change };
+  update(id, change);
+  if (s.boxes * (BY[id].pack || 0) + s.loose > 3 && store.shop[id] && store.shop[id].off) drop("shop", id); // restocked, so it may be listed again next time
+  document.querySelectorAll(`input[data-field][data-id="${id}"]`).forEach(i => { if (i !== document.activeElement || i.dataset.field !== field) i.value = my(id)[i.dataset.field]; });
   document.querySelectorAll(`[data-total="${id}"]`).forEach(e => { e.textContent = leftText(BY[id]); });
   if ($("#sum")) $("#sum").innerHTML = `<b>${countHead()}</b>`;
 }
 
+// ---------- Phone ----------
+function phoneView() {
+  const p = ui.phone;
+  main.innerHTML = `<h1>Use it on your phone</h1><div class="prose"><p>Your phone can show and change everything here while it’s on the same Wi-Fi and Tea Tracker is open on this PC. Nothing goes through the internet.</p>
+  ${!p ? "<p>Loading…</p>" : !p.on ? `${p.error ? `<div class="warn">${esc(p.error)}</div>` : ""}<p>Windows may ask for permission the first time. Allow it on <b>private networks</b>.</p><p><button class="btn main" data-phone="on">Turn on</button></p>`
+  : (p.links.length ? `<ol><li>Connect the phone to your home Wi-Fi.</li><li>Scan this code with its camera and open the link.</li><li>In the browser menu, choose “Add to Home screen” to keep it as an icon.</li></ol>
+    <div class="qrs">${p.links.map((l, i) => `<figure><img src="${l.qr}" alt="QR code for the phone" width="260" height="260">${p.links.length > 1 ? `<figcaption class="small">${i ? "If the first doesn’t work, try this one" : "Try this one first"}</figcaption>` : ""}</figure>`).join("")}</div>` : `<div class="warn">This PC isn’t connected to a home network right now. Connect it, then come back to this page.</div>`) +
+    `<p class="small soft">Only show the code to people you trust: anyone on your Wi-Fi who has it can change your teas. If the phone stops connecting, scan the code again, as the PC’s address can change. In a shop, use “Copy the list” or its QR code from the Shopping list.</p>
+    <p class="row"><button class="btn" data-phone="off">Turn off</button><button class="btn" data-phone="new-key">Make a new code</button></p>`}</div>`;
+}
+async function phoneDo(what) { ui.phone = await pc.phone(what); if (ui.tab === "phone") phoneView(); }
+
+// ---------- one tea ----------
 function openTea(id) {
-  const t = BY[id], s = my(id), c = cautions(t), b = brew(t), mixes = MIXES.filter(m => m.teas.includes(id) && mixOk(m));
+  const t = BY[id]; if (!t) return sheet.open && sheet.close();
+  const s = my(id), c = cautions(t), b = brew(t), mixes = MIXES.filter(m => m.teas.includes(id) && mixOk(m)), onList = shopItems().some(x => x.id === id), n = live("diary").filter(([, r]) => r.teas.includes(id)).length;
   const scroll = sheet.open && sheet.dataset.id === id ? sheet.scrollTop : 0;
-  sheet.dataset.id = id;
-  const src = { web:"Details found online. Recipes vary by country, so the pack has the final word.", label:"Read from the pack in your photo.", check:"Not fully confirmed." }[t.source];
-  sheet.innerHTML = `<button class="x" data-close aria-label="Close">×</button><div class="detail">${pic(t)}<div class="body">
-    <div><p class="soft">${esc(t.brand)}, ${t.type === "Coffee" ? "coffee" : esc(t.type.toLowerCase()) + (/brew/i.test(t.type) ? "" : " tea")}</p><h2 id="sheet-title">${esc(t.name)}</h2></div><p>${esc(t.about)}</p>
-    <div class="row">${cup(t)}<span class="small soft">Good for: ${Object.entries(t.moods).sort((a, b) => b[1] - a[1]).map(([k]) => MOODS[k][0].toLowerCase()).join(", ")}</span></div>
-    <div><h3>How many I have</h3><div class="row" style="gap:10px 24px">${steppers(t)}</div><p class="left" data-total="${id}" style="margin-top:8px">${leftText(t)}</p></div>
-    <div class="row"><button class="btn main" data-drink="${id}">I’m having one</button><button class="btn" data-out="${id}">I ran out</button><button class="btn" data-fav="${id}" aria-pressed="${s.fav}">${s.fav ? "♥ Favorite" : "♡ Add to favorites"}</button></div>
-    <div><h3>Ingredients</h3><p>${t.ingredients.map(esc).join(", ")}</p><p class="small soft" style="margin-top:6px">${src}${t.note ? " " + esc(t.note) : ""}${t.url ? ` <a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">See the source</a>` : ""}</p></div>
+  sheet.dataset.id = id; sheet.dataset.mode = "tea";
+  const src = { web:"Details found online. Recipes vary by country, so the pack has the final word.", label:"Read from the pack in your photo.", check:"Not fully confirmed.", own:"Added by you." }[t.source];
+  paint(`<button class="x" data-close aria-label="Close">×</button><div class="detail"><div class="side">${pic(t)}<div class="row"><button class="btn small" data-photo>${s.photo ? "Change picture" : "Use my own picture"}</button>${s.photo ? '<button class="btn small" data-nophoto>Remove it</button>' : ""}</div></div><div class="body">
+    <div><p class="soft">${esc(t.brand)}, ${t.type === "Coffee" ? "coffee" : esc(t.type.toLowerCase()) + (/brew/i.test(t.type) ? "" : " tea")}</p><h2 id="sheet-title">${esc(t.name)}</h2></div>${t.about ? `<p>${esc(t.about)}</p>` : ""}
+    <div class="row">${cup(t)}<span class="small soft">Good for: ${Object.entries(t.moods).sort((a, b) => b[1] - a[1]).map(([k]) => MOODS[k][0].toLowerCase()).join(", ") || "any time"}</span></div>
+    <div><h3>How many I have</h3><div class="row wide-gap">${steppers(t)}</div><p class="left" data-total="${id}">${leftText(t)}</p></div>
+    <div><h3><label for="best">Best before</label></h3><div class="row"><input type="date" id="best" value="${bestOf(t)}" min="2000-01-01" max="2099-12-31"><span class="small soon">${bestText(t)}</span></div><p class="small soft">With more than one pack, use the earliest date. Dry tea is usually fine after it, just weaker, unless it smells musty or got damp.</p></div>
+    <div class="row"><button class="btn main" data-drink="${id}">I’m having one</button><button class="btn" data-fav aria-pressed="${s.fav}">${s.fav ? "♥ Favorite" : "♡ Add to favorites"}</button><button class="btn" data-tolist ${onList ? "disabled" : ""}>${onList ? "On the shopping list" : "Add to shopping list"}</button><button class="btn" data-out>I ran out</button></div>
+    <div><h3>Ingredients</h3><p>${t.ingredients.map(esc).join(", ") || "Not filled in"}</p><p class="small soft">${src}${t.note ? " " + esc(t.note) : ""}${t.url ? ` <a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">See the source</a>` : ""}</p></div>
     <div><h3>How to brew</h3><p>${esc(b.text)}</p>${b.general ? '<p class="small soft">General guide for this type of tea.</p>' : ""}</div>
     ${c.length ? `<div class="warn"><h3>Good to know</h3><ul>${c.map(x => `<li>${esc(x.text)}</li>`).join("")}</ul></div>` : ""}
     ${mixes.length ? `<div><h3>Mixes well with</h3>${mixes.map(m => { const o = BY[m.teas.find(x => x !== id)]; return `<p>${esc(o.brand)} ${esc(o.name)} <span class="soft">(${esc(m.name)})</span></p>`; }).join("")}</div>` : ""}
-    <div><h3>My rating</h3><div class="stars">${[1,2,3,4,5].map(n => `<button data-rate="${n}" class="${n <= s.rating ? "on" : ""}" aria-label="${n} out of 5" aria-pressed="${n === s.rating}">★</button>`).join("")}</div></div>
+    <div><h3>My rating</h3>${stars(s.rating, `data-key="${id}"`)}${n ? `<p class="small soft">You’ve had it ${n === 1 ? "once" : n + " times"} since the diary started.</p>` : ""}</div>
     <div><h3><label for="notes">My notes</label></h3><textarea id="notes" maxlength="2000" placeholder="Better with honey, bought in Spain…">${esc(s.notes)}</textarea></div>
-    <p class="small soft">Uses described here are mostly traditional, not proven medicine, and the cautions are not a complete list. If you are pregnant, have a condition or take medicine, ask a pharmacist.</p></div></div>`;
-  if (!sheet.open) sheet.showModal();
-  sheet.scrollTop = scroll;
+    <div class="row">${t.custom ? '<button class="btn" data-edit>Edit this tea</button><button class="btn" data-deltea>Delete</button>' : ""}<button class="btn" data-hide>${s.hidden ? "Show it again" : "Hide: won’t buy again"}</button></div>
+    <p class="small soft">Uses described here are mostly traditional, not proven medicine, and the cautions are not a complete list. If you are pregnant, have a condition or take medicine, ask a pharmacist.</p></div></div><input type="file" id="photo" accept="image/*" hidden>`, scroll);
+}
+function paint(html, scroll = 0) {
+  document.body.append($("#float")); // keep the timer and messages when the dialog is redrawn
+  sheet.innerHTML = html; if (!sheet.open) sheet.showModal(); floatHere(); sheet.scrollTop = scroll;
 }
 
-const VIEWS = { shelf, pick, mix, count };
+// ---------- add or edit your own tea ----------
+let formPhoto = "";
+function teaForm(id) {
+  const t = id ? BY[id] : null, checks = (name, pairs, on) => `<div class="checks">${pairs.map(([v, l]) => `<label><input type="checkbox" name="${name}" value="${v}" ${on(v) ? "checked" : ""}>${l}</label>`).join("")}</div>`;
+  formPhoto = ""; sheet.dataset.id = id || ""; sheet.dataset.mode = "form";
+  paint(`<button class="x" data-close aria-label="Close">×</button><form class="teaform" data-form="tea"><h2 id="sheet-title">${t ? "Edit this tea" : "Add a tea"}</h2>
+    <div class="two"><label>Name<input name="name" required maxlength="80" value="${t ? esc(t.name) : ""}"></label><label>Brand<input name="brand" maxlength="40" list="brands" value="${t ? esc(t.brand) : ""}"></label><datalist id="brands">${[...new Set(TEAS.map(x => x.brand))].map(b => `<option value="${esc(b)}">`).join("")}</datalist>
+    <label>Type<select name="type">${optionList(TYPES.map(x => [x, x]), t ? t.type : "Herbal")}</select></label><label>Caffeine<select name="caffeine">${optionList(Object.entries(CAFFEINE).map(([k, v]) => [k, v[0]]), t ? t.caffeine : "none")}</select></label></div>
+    ${t ? "" : '<div class="row"><button type="button" class="btn" data-photo>Add a picture</button><span id="preview" class="small soft">Optional</span></div>'}
+    <label>Ingredients, separated by commas<textarea name="ingredients" maxlength="2000" placeholder="Peppermint, liquorice root, ginger">${t ? esc(t.ingredients.join(", ")) : ""}</textarea></label><p class="small soft">These also decide which warnings you see, so copy them from the pack if you can.</p>
+    <fieldset><legend>Good for</legend>${checks("moods", Object.entries(MOODS).map(([k, v]) => [k, v[0]]), v => t && t.moods[v])}<p class="small soft">Night time is only kept for teas with no caffeine.</p></fieldset>
+    <fieldset><legend>Tastes</legend>${checks("flavours", FLAVOURS.map(f => [f, f[0].toUpperCase() + f.slice(1)]), v => t && t.flavours.includes(v))}<p class="small soft">Used to invent mixes.</p></fieldset>
+    <div class="two"><label>Bags in a full box<input name="pack" type="number" min="1" max="200" value="${t && t.pack || ""}"></label><label>Brewing minutes<input name="minutes" type="number" min="1" max="30" value="${t && t.minutes || ""}"></label>
+    ${t ? "" : '<label>Full boxes I have<input name="boxes" type="number" min="0" max="99"></label><label>Single bags I have<input name="loose" type="number" min="0" max="999"></label><label>Best before<input name="best" type="date" max="2099-12-31"></label>'}</div>
+    <div class="row"><button class="btn main">${t ? "Save changes" : "Add tea"}</button><button type="button" class="btn" data-close>Cancel</button></div></form><input type="file" id="photo" accept="image/*" hidden>`);
+}
+function saveForm(f) {
+  const d = new FormData(f), id = sheet.dataset.id || newId("my"), old = store.custom[id], isNew = !sheet.dataset.id, caffeine = d.get("caffeine");
+  const moods = Object.fromEntries(d.getAll("moods").filter(m => m !== "night" || caffeine === "none").map(m => [m, old && old.moods && old.moods[m] || 2]));
+  const rec = { name:d.get("name"), brand:d.get("brand"), type:d.get("type"), caffeine, moods, flavours:d.getAll("flavours"), ingredients:d.get("ingredients").split(/[,;\n]+/), pack:d.get("pack"), minutes:d.get("minutes"), about:old && old.about || "" };
+  const patch = { custom:{ [id]:stamp("custom", id, rec) } };
+  if (isNew) {
+    let boxes = +d.get("boxes") || 0, loose = +d.get("loose") || 0; const counted = d.get("boxes") !== "" || d.get("loose") !== "";
+    if (boxes && !+d.get("pack")) return toast("How many bags are in a full box? Fill that in to count boxes.");
+    patch.teas = { [id]:stamp("teas", id, { ...BLANK, counted, boxes, loose, best:d.get("best") || null, photo:formPhoto }) };
+  }
+  const ready = TeaStore.clean(patch); if (!ready.custom[id]) return toast("Give the tea a name first.");
+  commit(ready); refresh(); openTea(id); toast(isNew ? "Added to your teas." : "Saved.");
+}
+async function shrink(file) { // small JPEG on white, so the data file stays light
+  const img = await createImageBitmap(file, { imageOrientation:"from-image" }), k = Math.min(1, 640 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  for (const q of [.82, .65, .45]) { const url = c.toDataURL("image/jpeg", q); if (url.length < 200000 || q === .45) return url; }
+}
+
+// ---------- drawing ----------
+const VIEWS = { shelf, pick, mix, diary, shop, count, ...(pc ? { phone:phoneView } : {}) };
 function render() {
   document.querySelectorAll("nav button").forEach(b => b.dataset.tab === ui.tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  const nav = document.querySelector("nav"), on = nav.querySelector("[aria-current]"); // on a phone the tabs scroll sideways
+  nav.scrollLeft += on.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - on.offsetWidth) / 2;
+  const n = shopItems().length; $("#shopcount").textContent = n ? ` (${n})` : "";
   VIEWS[ui.tab]();
 }
-function go(tab) { ui.tab = tab; history.replaceState(null, "", "#" + tab); render(); scrollTo(0, 0); }
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== "checkbox";
+function refresh(fromOutside) { // changes from the other device wait while you are typing here
+  if (fromOutside && typing()) return void document.activeElement.addEventListener("blur", () => setTimeout(() => refresh(true), 200), { once:true });
+  render(); if (sheet.open && sheet.dataset.mode === "tea") openTea(sheet.dataset.id);
+}
+function go(tab) { ui.tab = tab; setHash(); render(); scrollTo(0, 0); if (tab === "phone") phoneDo("info"); }
+
+function replaceAll(target) { // load a backup: everything in it becomes the newest
+  const patch = TeaStore.empty();
+  for (const k of TeaStore.KINDS) for (const id of new Set([...Object.keys(store[k]), ...Object.keys(target[k])])) patch[k][id] = stamp(k, id, target[k][id] || { gone:true });
+  commit(patch); refresh();
+}
 
 // ---------- clicks and typing ----------
-document.addEventListener("click", e => {
-  if (e.target === sheet) return sheet.close();
+const focusOn = (root, sel) => { const e = root.querySelector(sel); if (e) e.focus({ preventScroll:true }); };
+document.addEventListener("click", async e => {
+  if (e.target === sheet && sheet.dataset.mode === "tea") return sheet.close();
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset, id = sheet.dataset.id;
   if (d.tab) go(d.tab);
@@ -217,22 +447,59 @@ document.addEventListener("click", e => {
   else if ("check" in d) pc.checkUpdates();
   else if ("install" in d) pc.installUpdate();
   else if ("close" in d) sheet.close();
-  else if (d.drink) drink(d.drink.split(","));
-  else if ("another" in d) { choose(ui.pick); render(); }
-  else if ("mood" in d) { if (ui.tab === "pick") { ui.pickMood = d.mood; ui.pick = null; } else { ui.mixMood = d.mood; ui.invented = null; } render(); main.querySelector(`[data-mood="${d.mood}"]`).focus(); }
+  else if (d.drink) drink(d.drink.split(","), d.name);
+  else if ("more" in d) { timer.end = Math.max(timer.end, Date.now()) + 60000; timer.rings = 0; tick(); }
+  else if ("stop" in d) stopTimer();
+  else if ("another" in d) { choose(ui.pick); render(); focusOn(main, "[data-another]"); }
+  else if ("anyway" in d) { caffeineAnyway = true; render(); }
+  else if ("mood" in d) { if (ui.tab === "pick") { ui.pickMood = d.mood; ui.pick = null; } else { ui.mixMood = d.mood; ui.invented = null; } render(); focusOn(main, `[data-mood="${d.mood}"]`); }
   else if ("invent" in d) {
     const all = possible(ui.mixMood), old = ui.invented && ui.invented.teas.join(), list = all.length > 1 ? all.filter(m => m.teas.join() !== old) : all;
-    if (list.length) { ui.invented = weighted(list, m => m.score ** 2); render(); main.querySelector("[data-invent]").focus(); } else toast("Nothing left to combine for this. Try another mood.");
+    if (list.length) { ui.invented = weighted(list, m => m.score); render(); focusOn(main, "[data-invent]"); } else toast("Nothing left to combine for this. Try another mood.");
   }
   else if (d.step) setCount(d.id, d.field, my(d.id)[d.field] + Number(d.step));
-  else if (d.out) { update(id, { counted:true, boxes:0, loose:0 }); openTea(id); }
-  else if (d.fav) { update(id, { fav:!my(id).fav }); openTea(id); sheet.querySelector("[data-fav]").focus(); }
-  else if (d.rate) { const n = Number(d.rate); update(id, { rating:my(id).rating === n ? 0 : n }); openTea(id); sheet.querySelector(`[data-rate="${n}"]`).focus(); }
+  else if ("out" in d) { const undo = remember([["teas", id]]); update(id, { counted:true, boxes:0, loose:0 }); refresh(); toast("Marked as run out.", undo); }
+  else if ("fav" in d) { update(id, { fav:!my(id).fav }); openTea(id); focusOn(sheet, "[data-fav]"); }
+  else if (d.rate) {
+    const n = Number(d.rate), rec = d.mix ? store.mixes[d.mix] : my(id), rating = rec.rating === n ? 0 : n;
+    if (d.mix) { put("mixes", d.mix, { ...rec, rating }); render(); } else { update(id, { rating }); openTea(id); }
+    focusOn(d.mix ? main : sheet, `[data-key="${d.key}"][data-rate="${n}"]`);
+  }
+  else if ("tolist" in d) { put("shop", id, { text:"", off:false }); refresh(); toast("Added to the shopping list."); }
+  else if (d.offlist) { const undo = remember([["shop", d.offlist]]); if (BY[d.offlist]) put("shop", d.offlist, { text:"", off:true }); else drop("shop", d.offlist); render(); toast("Removed from the list.", undo); }
+  else if (d.bought) {
+    const x = d.bought, t = BY[x], undo = remember([["shop", x], ["teas", x]].slice(0, t ? 2 : 1));
+    if (t) { drop("shop", x); if (t.pack && my(x).counted) update(x, { boxes:my(x).boxes + 1 }); refresh(); openTea(x); toast(t.pack && my(x).counted ? "Added a full box. Check the best-before date too." : "Fill in how many you have now.", undo); }
+    else { drop("shop", x); render(); toast("Done.", undo); }
+  }
+  else if ("copy" in d) copyText(shopText());
+  else if ("listqr" in d) { const el = $("#listqr"); if (el.innerHTML) el.innerHTML = ""; else { try { el.innerHTML = `<figure class="qr"><img src="${await pc.qr(shopText())}" width="300" height="300" alt="QR code with the shopping list"><figcaption class="small">Scan it with your phone’s camera to get the list as text.</figcaption></figure>`; } catch { toast("The list is too long for a QR code. Copy it instead."); } } }
+  else if (d.delmix) { const undo = remember([["mixes", d.delmix]]); drop("mixes", d.delmix); render(); toast("Mix deleted.", undo); }
+  else if (d.deldiary) { const undo = remember([["diary", d.deldiary]]); drop("diary", d.deldiary); render(); toast("Removed from the diary. Your count didn’t change.", undo); }
+  else if ("older" in d) { ui.days += 30; render(); }
+  else if ("new" in d) teaForm();
+  else if ("edit" in d) teaForm(id);
+  else if ("hide" in d) { const undo = remember([["teas", id]]), hidden = !my(id).hidden; update(id, { hidden }); refresh(); toast(hidden ? "Hidden. Find it under “Hidden” in My teas." : "Back on the shelf.", undo); }
+  else if ("deltea" in d) { const undo = remember([["custom", id], ["teas", id], ["shop", id]]); sheet.close(); commit({ custom:{ [id]:stamp("custom", id, { gone:true }) }, teas:{ [id]:stamp("teas", id, { gone:true }) }, shop:{ [id]:stamp("shop", id, { gone:true }) } }); render(); toast("Tea deleted.", undo); }
+  else if ("photo" in d) $("#photo").click();
+  else if ("nophoto" in d) { const undo = remember([["teas", id]]); update(id, { photo:"" }); refresh(); toast("Picture removed.", undo); }
+  else if (d.phone) phoneDo(d.phone);
   else if ("export" in d) {
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(store, null, 1)], { type:"application/json" }));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(store)], { type:"application/json" }));
     a.download = "tea-tracker-backup-" + new Date().toLocaleDateString("sv") + ".json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
   else if ("import" in d) $("#file").click();
+});
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const a = document.createElement("textarea"); a.value = text; document.body.append(a); a.select(); const ok = document.execCommand("copy"); a.remove(); if (!ok) return toast("Could not copy the list."); }
+  toast("List copied. Paste it in WhatsApp or your notes.");
+}
+document.addEventListener("submit", e => {
+  e.preventDefault(); const f = e.target;
+  if (f.dataset.form === "tea") saveForm(f);
+  else if (f.dataset.form === "shop") { const text = f.elements.text.value.trim(); if (text) { put("shop", newId("s"), { text, off:false }); render(); focusOn(main, '[name="text"]'); } }
+  else if (f.dataset.form === "mix") { const m = ui.invented, name = f.elements.name.value.trim(); if (name) { put("mixes", newId("mix"), { name, teas:m.teas, mood:m.mood, why:m.why, rating:0 }); ui.invented = null; render(); toast("Saved in My mixes."); } }
 });
 document.addEventListener("input", e => {
   const t = e.target;
@@ -243,17 +510,25 @@ document.addEventListener("input", e => {
 document.addEventListener("change", async e => {
   const t = e.target;
   if (t.dataset.f) { ui[t.dataset.f] = t.value; results(); }
-  else if (t.dataset.avoid) { store.avoid = t.checked ? [...store.avoid, t.dataset.avoid] : store.avoid.filter(k => k !== t.dataset.avoid); save(); render(); main.querySelector(`[data-avoid="${t.dataset.avoid}"]`).focus(); }
+  else if (t.dataset.avoid) { const a = settings().avoid.filter(k => k !== t.dataset.avoid); put("settings", "main", { ...settings(), avoid:t.checked ? [...a, t.dataset.avoid] : a }); render(); focusOn(main, `[data-avoid="${t.dataset.avoid}"]`); }
+  else if ("until" in t.dataset) { caffeineAnyway = false; put("settings", "main", { ...settings(), caffeineUntil:Number(t.value) }); render(); focusOn(main, "[data-until]"); }
+  else if (t.id === "best") { if (t.value === "" || t.validity.valid) { update(sheet.dataset.id, { best:t.value }); const s = sheet.querySelector(".soon"); if (s) s.textContent = bestText(BY[sheet.dataset.id]); } }
   else if (t.matches("input[data-field]")) t.value = my(t.dataset.id).counted ? my(t.dataset.id)[t.dataset.field] : "";
+  else if (t.id === "photo" && t.files[0]) {
+    const id = sheet.dataset.id, form = sheet.dataset.mode === "form";
+    try { const url = await shrink(t.files[0]); if (form) { formPhoto = url; $("#preview").innerHTML = `<img src="${url}" alt="Your picture" height="80">`; } else { update(id, { photo:url }); refresh(); } }
+    catch { toast("That picture couldn’t be opened. Try a JPG or PNG."); }
+    t.value = "";
+  }
   else if (t.id === "file" && t.files[0]) {
     try {
       const data = JSON.parse(await t.files[0].text()); if (!data || typeof data.teas !== "object" || !data.teas) throw 0;
-      const before = store; store = clean(data); save(); render(); toast("Backup loaded.", () => { store = before; save(); render(); });
+      const before = structuredClone(store); replaceAll(TeaStore.clean(data)); toast("Backup loaded.", () => replaceAll(before));
     } catch { toast("That file isn’t a Tea Tracker backup."); }
     t.value = "";
   }
 });
-sheet.addEventListener("close", () => { document.body.append($("#toast")); render(); const c = main.querySelector(`[data-open="${sheet.dataset.id}"]`); if (c) c.focus({ preventScroll:true }); });
+sheet.addEventListener("close", () => { floatHere(); render(); focusOn(main, `[data-open="${sheet.dataset.id}"]`); });
 
 // ---------- updates (installed app only) ----------
 let info = { version:"", update:{ state:"idle" } };
@@ -265,7 +540,10 @@ function showUpdate(u) {
   info.update = u; $("#update").hidden = u.state !== "ready";
   if ($("#version")) $("#version").innerHTML = versionText();
 }
-if (pc) { pc.onUpdate(showUpdate); pc.info().then(i => { info = i; showUpdate(i.update); }); }
+if (pc) { $("#phonetab").hidden = false; pc.onStore(arrived); pc.onUpdate(showUpdate); pc.info().then(i => { info = i; showUpdate(i.update); }); }
+if (onPhone) { phoneSync(); setInterval(() => { if (!document.hidden) phoneSync(); }, 5000); document.addEventListener("visibilitychange", () => { if (!document.hidden) phoneSync(); }); }
 
-if (Object.hasOwn(VIEWS, location.hash.slice(1))) ui.tab = location.hash.slice(1);
-render();
+const wantedTab = location.hash.slice(1).split("&")[0];
+if (Object.hasOwn(VIEWS, wantedTab)) ui.tab = wantedTab;
+if (onPhone) setHash();
+render(); if (ui.tab === "phone") phoneDo("info");

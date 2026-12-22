@@ -1,0 +1,25 @@
+// Run with: node tools/test_store.js   Checks saving, merging and the phone server.
+const assert = require("assert"), path = require("path"), S = require("../store.js"), phone = require("../phone-server.js");
+const now = Date.now();
+// version 1.0 data still loads
+let v1 = S.clean({ teas:{ "yogi-rose":{ counted:true, boxes:0, loose:2, notes:"hi", rating:4, fav:true, last:5 } }, avoid:["caffeine", "pennyroyal"] });
+assert.equal(v1.teas["yogi-rose"].loose, 2); assert.equal(v1.teas["yogi-rose"].best, null); assert.deepEqual(v1.settings.main.avoid, ["caffeine"]);
+// newest wins, in any order; deleted things stay deleted
+const rec = (loose, m) => S.clean({ teas:{ a:{ counted:true, loose, m } } }), a = rec(1, 10), b = rec(2, 20), c = S.clean({ mixes:{ x:{ gone:true, m:30 } } });
+assert(S.merge(a, b)); assert.equal(a.teas.a.loose, 2); assert(!S.merge(a, rec(9, 15))); assert.equal(a.teas.a.loose, 2);
+S.merge(a, c); assert(!S.merge(a, S.clean({ mixes:{ x:{ name:"n", teas:["a", "b"], m:25 } } }))); assert(a.mixes.x.gone);
+// bad input is cleaned: clock in the future, odd ids, pictures that aren't pictures, caffeine at night
+const bad = S.clean({ teas:{ a:{ m:9e13, photo:"javascript:alert(1)", best:"2026-99-99" }, "__proto__":{ loose:1 }, 'x"y':{ loose:1 } }, custom:{ t:{ name:"T", caffeine:"high", moods:{ night:3, energy:2 } }, u:{ name:" " } }, settings:{ main:{ caffeineUntil:99 } } });
+assert(bad.teas.a.m <= now + 61000 + 1000 && bad.teas.a.photo === "" && bad.teas.a.best === ""); assert.deepEqual(Object.keys(bad.teas), ["a"]);
+assert.deepEqual(bad.custom.t.moods, { energy:2 }); assert(!bad.custom.u); assert.equal(bad.settings.main.caffeineUntil, 22);
+for (const x of [null, 5, "x", [], { teas:[1, null] }]) S.clean(x);
+(async () => {
+  const store = S.empty(), key = "a".repeat(32); let rev = 1;
+  const srv = await phone.start({ root:path.join(__dirname, ".."), port:0, key, getStore:() => store, getRev:() => rev, apply:p => { if (S.merge(store, S.clean(p))) rev++; } });
+  const u = "http://127.0.0.1:" + srv.address().port, get = (p, h) => fetch(u + p, { headers:h }).then(r => r.status), h = { "X-Tea-Key":key };
+  assert.deepEqual(await Promise.all([get("/"), get("/app.js"), get("/store.js"), get("/product-images/qi-white.jpg"), get("/main.js"), get("/package.json"), get("/..%2fpackage.json"), get("/images/../main.js"), get("/rev"), get("/rev", { "X-Tea-Key":"b".repeat(32) }), get("/rev", h)]), [200,200,200,200,404,404,404,404,403,403,200]);
+  const post = (body, head) => fetch(u + "/sync", { method:"POST", headers:head, body });
+  assert.equal((await post("{}", {})).status, 403); assert.equal((await post("nope", h)).status, 400);
+  const d = await (await post(JSON.stringify({ teas:{ a:{ counted:true, loose:4, m:now } } }), h)).json(); assert.equal(d.store.teas.a.loose, 4); assert.equal(d.rev, 2);
+  srv.close(); srv.closeAllConnections(); console.log("Store and phone server: all good");
+})().catch(e => { console.error(e); process.exit(1); });

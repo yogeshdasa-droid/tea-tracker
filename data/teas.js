@@ -237,7 +237,7 @@ window.TEAS = [
     source:"web", url:"https://www.auchan.fr/la-tisaniere-infusion-menthe-verveine-francaise/pr-C1769509" },
   { id:"coviran-manzanilla", brand:"Coviran", name:"Chamomile (Manzanilla)", type:"Herbal", have:"box", pack:25, caffeine:"none",
     moods:{night:3,calm:3,food:2}, flavours:["floral","honey"], ingredients:["Chamomile"],
-    about:"Simple Spanish chamomile. In Spain it is the go-to for an upset stomach.", source:"label", note:"The date on the box is 08/2028." },
+    about:"Simple Spanish chamomile. In Spain it is the go-to for an upset stomach.", source:"label", best:"2028-08-31" },
   { id:"deltea-chamomile", brand:"Deltea", name:"Chamomile", type:"Herbal", have:"loose", pack:null, caffeine:"none",
     moods:{night:3,calm:3,food:1}, flavours:["floral","honey"], ingredients:["Chamomile"],
     about:"Plain, gentle chamomile from Portugal’s Delta.", source:"check", note:"The sachet has no name or ingredients, only a picture of chamomile flowers." },
@@ -264,26 +264,40 @@ window.TEAS = [
     about:"Deep red and tart like cranberry. Excellent iced with a little honey.", source:"label" },
   { id:"taylors-coffee-bags", brand:"Taylors of Harrogate", name:"Rich Italian Coffee Bags", type:"Coffee", have:"box", pack:10, caffeine:"high", solo:true,
     moods:{energy:3}, flavours:["roasted"], ingredients:["Arabica coffee (100%)"],
-    about:"Not a tea, but it was on the shelf. Roast 4 coffee in a bag.", source:"label" }
+    about:"Not a tea, but it was on the shelf. Roast 4 coffee in a bag.", source:"label" },
+  { id:"london-nootropics-flow", brand:"London Nootropics", name:"Flow Coffee", type:"Coffee", have:"box", pack:12, caffeine:"high", solo:true,
+    moods:{focus:3,energy:3}, flavours:["roasted"], ingredients:["Instant coffee with ground roasted coffee","Lion’s mane mushroom extract (about 250 mg)","Rhodiola rosea extract (about 83 mg)"],
+    about:"The gold one. Instant coffee with lion’s mane and rhodiola, made for focus. The evidence for these extracts is still early.", brew:"Stir one sachet into a mug of hot water, black or with milk",
+    source:"web", url:"https://londonnootropics.com/products/flow-coffee", note:"The brand’s shop pages don’t say how much caffeine is in it, so it’s treated like any coffee. One shop says it’s not suitable in pregnancy." },
+  { id:"london-nootropics-zen", brand:"London Nootropics", name:"Zen Coffee", type:"Coffee", have:"box", pack:12, caffeine:"high", solo:true,
+    moods:{focus:2,calm:1,energy:2}, flavours:["roasted"], ingredients:["Instant coffee with ground roasted coffee","L-theanine (about 153 mg)","Ashwagandha root extract (about 110 mg)"],
+    about:"The silver one. Instant coffee with L-theanine and ashwagandha, meant to feel smoother. It is still coffee, so not for the evening.", brew:"Stir one sachet into a mug of hot water, black or with milk",
+    source:"web", url:"https://londonnootropics.com/products/zen-coffee", note:"The brand’s shop pages don’t say how much caffeine is in it, so it’s treated like any coffee." },
+  { id:"london-nootropics-mojo", brand:"London Nootropics", name:"Mojo Coffee", type:"Coffee", have:"box", pack:12, caffeine:"high", solo:true,
+    moods:{energy:3,focus:1}, flavours:["roasted"], ingredients:["Instant coffee with ground roasted coffee","Cordyceps mushroom extract (about 305 mg)","Siberian ginseng extract (about 102 mg)"],
+    about:"The green one. Instant coffee with cordyceps and Siberian ginseng, aimed at active mornings.", brew:"Stir one sachet into a mug of hot water, black or with milk",
+    source:"web", url:"https://londonnootropics.com/products/mojo-coffee", note:"The brand’s shop pages don’t say how much caffeine is in it, so it’s treated like any coffee." }
 ];
 
 /* Cautions are matched against the ingredients automatically. */
 window.CAUTIONS = [
-  { match:/pennyroyal/i, strong:true, text:"Pennyroyal: do not drink this if you are pregnant or might be, or if you have liver problems. Otherwise keep it occasional." },
+  { match:/pennyroyal|mentha pulegium|poleo/i, strong:true, text:"Pennyroyal: do not drink this if you are pregnant or might be, or if you have liver problems. Otherwise keep it occasional." },
   { match:/ashwagandha/i, strong:true, text:"Ashwagandha: avoid in pregnancy or with liver or thyroid conditions. Ask a pharmacist if you take sedatives, thyroid, blood pressure, diabetes or immune medicine." },
   { match:/valerian/i, strong:true, text:"Valerian can make you sleepy. Don’t drive afterwards or combine it with alcohol or sleeping pills." },
-  { match:/bearberry/i, strong:true, text:"Bearberry is for short-term use only. Avoid it in pregnancy or with kidney problems." },
-  { match:/liquorice/i, text:"Liquorice: go easy if you have high blood pressure, heart or kidney problems, or are pregnant. Large daily amounts can raise blood pressure." },
-  { match:/passionflower/i, text:"Passionflower may add to the effect of sedatives. Avoid it in pregnancy." },
+  { match:/bearberry|uva[ -]ursi/i, strong:true, text:"Bearberry is for short-term use only. Avoid it in pregnancy or with kidney problems." },
+  { match:/liquorice|licorice|regaliz|alcaçuz/i, text:"Liquorice: go easy if you have high blood pressure, heart or kidney problems, or are pregnant. Large daily amounts can raise blood pressure." },
+  { match:/passion ?flower|pasiflora/i, text:"Passionflower may add to the effect of sedatives. Avoid it in pregnancy." },
+  { match:/rhodiola/i, text:"Rhodiola: avoid in pregnancy. Check first if you take antidepressants or have bipolar disorder." },
+  { match:/cordyceps/i, text:"Cordyceps: check first if you take blood thinners, diabetes or immune medicine. Avoid it with a mushroom allergy." },
   { match:/guarana/i, text:"Guarana adds extra caffeine on top of the tea." },
   { match:/ginseng/i, text:"Ginseng can interact with blood thinners and diabetes medicine. Avoid it in pregnancy." },
-  { match:/tulsi/i, text:"Tulsi is best avoided in pregnancy or when trying to conceive." },
-  { match:/hibiscus/i, text:"Hibiscus can lower blood pressure a little. Check first if you take medicine for blood pressure or diabetes. The Natur Boutique pack says not to use it if pregnant, breastfeeding, diabetic or with low blood pressure." },
-  { match:/turmeric/i, text:"Turmeric: check first if you take blood thinners or have gallstones." },
+  { match:/tulsi|holy basil/i, text:"Tulsi is best avoided in pregnancy or when trying to conceive." },
+  { match:/hibiscus|hibisco|karkad/i, text:"Hibiscus can lower blood pressure a little. Check first if you take medicine for blood pressure or diabetes. The Natur Boutique pack says not to use it if pregnant, breastfeeding, diabetic or with low blood pressure." },
+  { match:/turmeric|curcuma|cúrcuma/i, text:"Turmeric: check first if you take blood thinners or have gallstones." },
   { match:/red clover/i, text:"Red clover: avoid with blood thinners, hormone-sensitive conditions or pregnancy." },
-  { match:/nettle|birch/i, text:"Nettle and birch are mild diuretics. Check first if you have kidney problems or take blood pressure medicine." },
-  { match:/chamomile|yarrow|dandelion|artichoke|milk thistle|burdock/i, text:"Daisy family plants: avoid if you are allergic to ragweed, daisies or chamomile." },
-  { match:/lion’s mane/i, text:"Contains mushroom, so avoid it with a mushroom allergy." }
+  { match:/nettle|birch|ortiga/i, text:"Nettle and birch are mild diuretics. Check first if you have kidney problems or take blood pressure medicine." },
+  { match:/chamomile|camomile|manzanilla|camomila|yarrow|dandelion|artichoke|milk thistle|burdock/i, text:"Daisy family plants: avoid if you are allergic to ragweed, daisies or chamomile." },
+  { match:/lion[’\']?s mane/i, text:"Contains mushroom, so avoid it with a mushroom allergy." }
 ];
 
 /* Hand-written mixes. Each tea is one bag unless n says otherwise. */

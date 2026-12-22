@@ -1,7 +1,11 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
   load: () => ipcRenderer.sendSync("load-data"),
-  save: (text) => ipcRenderer.sendSync("save-data", text),
+  save: (patch) => ipcRenderer.sendSync("save-data", patch),
+  onStore: (fn) => ipcRenderer.on("store", (_e, store) => fn(store)),
+  phone: (what) => ipcRenderer.invoke("phone", what),
+  qr: (text) => ipcRenderer.invoke("qr", text),
+  teaReady: () => ipcRenderer.send("tea-ready"),
   info: () => ipcRenderer.invoke("app-info"),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),
   installUpdate: () => ipcRenderer.invoke("install-update"),
