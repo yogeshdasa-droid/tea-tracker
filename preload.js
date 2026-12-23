@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("desktop", {
   teaReady: () => ipcRenderer.send("tea-ready"),
   info: () => ipcRenderer.invoke("app-info"),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),
+  keepRunning: (on) => ipcRenderer.invoke("keep-running", on),
+  openBackups: () => ipcRenderer.invoke("open-backups"),
+  show: () => ipcRenderer.send("show"),
   installUpdate: () => ipcRenderer.invoke("install-update"),
   onUpdate: (fn) => ipcRenderer.on("update", (_e, info) => fn(info)),
 });

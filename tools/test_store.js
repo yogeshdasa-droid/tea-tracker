@@ -1,5 +1,5 @@
 // Run with: node tools/test_store.js   Checks saving, merging and the phone server.
-const assert = require("assert"), path = require("path"), S = require("../store.js"), phone = require("../phone-server.js");
+const assert = require("assert"), path = require("path"), S = require("../store.js"), phone = require("../phone-server.js"), backup = require("../backup.js"), fs = require("fs"), os = require("os");
 const now = Date.now();
 // version 1.0 data still loads
 let v1 = S.clean({ teas:{ "yogi-rose":{ counted:true, boxes:0, loose:2, notes:"hi", rating:4, fav:true, last:5 } }, avoid:["caffeine", "pennyroyal"] });
@@ -15,6 +15,18 @@ assert.deepEqual(bad.custom.t.moods, { energy:2 }); assert(!bad.custom.u); asser
 // who had it, and the people of the house
 const w = S.clean({ diary:{ d:{ at:now, teas:["a"], who:" W " }, e:{ at:now, teas:["a"], who:{} } }, settings:{ main:{ noTimer:1, people:["W", "W", " F ", 3, ""] } } });
 assert.equal(w.diary.d.who, "W"); assert.equal(w.diary.e.who, ""); assert.deepEqual(w.settings.main.people, ["W", "F"]); assert.equal(w.settings.main.noTimer, true);
+// stars per person, next to the shared ones from before 1.6
+const st = S.clean({ teas:{ a:{ rating:3, ratings:{ W:9, " F ":2, "":4, G:"x" } }, b:{ ratings:"no" } }, mixes:{ x:{ name:"n", teas:["a", "b"], ratings:{ W:4 } } }, diary:{ d:{ at:now, teas:["a"], asked:1 } } });
+assert.deepEqual(st.teas.a.ratings, { W:5, F:2, G:0 }); assert.equal(st.teas.a.rating, 3); assert.deepEqual(st.teas.b.ratings, {}); assert.deepEqual(st.mixes.x.ratings, { W:4 }); assert.equal(st.diary.d.asked, true); assert.equal(w.diary.d.asked, false);
+// best-before dates as printed on packs
+for (const [text, want] of Object.entries({ "15.03.2028":"2028-03-15", "15/3/28":"2028-03-15", "03/2028":"2028-03-31", "3 28":"2028-03-31", "2/28":"2028-02-29", "MAR 2028":"2028-03-31", "15 mar 28":"2028-03-15", "Best before: 31 DIC 2027":"2027-12-31", "2028-03-15":"2028-03-15", "2028/03":"2028-03-31",
+  "150328":"2028-03-15", "032028":"2028-03-31", "15032028":"2028-03-15", "0328":"2028-03-31", "":"", "tea":"", "31.02.2028":"", "13/2028":"", "15.13.28":"", "5":"", "1.2.3.4":"", "00/28":"" })) assert.equal(S.readDate(text), want, text);
+// daily copies: one a day, 30 kept, other files left alone, a damaged copy is passed over
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tea-")), day = i => new Date(Date.UTC(2027, 0, i)).toISOString().slice(0, 10);
+fs.writeFileSync(path.join(dir, "mine.json"), "x"); assert.equal(backup.newest(dir), null);
+for (let i = 1; i <= 35; i++) assert(backup.daily(dir, JSON.stringify({ teas:{}, i }), day(i))); assert(!backup.daily(dir, "{}", day(35)));
+assert.equal(backup.list(dir).length, 30); assert.equal(backup.newest(dir).data.i, 35); assert(fs.existsSync(path.join(dir, "mine.json")));
+fs.writeFileSync(path.join(dir, `my-teas-${day(35)}.json`), "{half"); assert.equal(backup.newest(dir).day, day(34)); assert.deepEqual(backup.list(path.join(dir, "no")), []); fs.rmSync(dir, { recursive:true });
 for (const x of [null, 5, "x", [], { teas:[1, null] }]) S.clean(x);
 (async () => {
   const store = S.empty(), key = "a".repeat(32); let rev = 1;
