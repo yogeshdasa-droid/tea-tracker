@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Tea Tracker</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 10h18v9a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7z' fill='%23243c8f'/%3E%3Cpath d='M23 12h2a4 4 0 0 1 0 8h-2' fill='none' stroke='%23243c8f' stroke-width='2.5'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="build/icon.png">
@@ -23,12 +24,23 @@
 <p id="offline" class="warn" hidden></p>
 <main id="main"></main>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
-<div id="float"><div id="toast" role="status" aria-live="polite"></div><div id="timer" role="timer" hidden></div></div>
+<div id="float"><div id="toast" role="status" aria-live="polite"></div><div id="prep" role="region" aria-label="Get ready to brew" hidden></div><div id="timer" role="timer" hidden></div></div>
 <noscript>Tea Tracker needs JavaScript turned on.</noscript>
 <script src="data/product-images.js"></script>
 <script src="data/teas.js"></script>
 <script src="data/birds.js"></script>
 <script src="store.js"></script>
-<script src="app.js"></script>
+<script src="logic.js"></script>
+<script src="ui/data.js"></script>
+<script src="ui/brewing.js"></script>
+<script src="ui/parts.js"></script>
+<script src="ui/shelf.js"></script>
+<script src="ui/today.js"></script>
+<script src="ui/mixes.js"></script>
+<script src="ui/history.js"></script>
+<script src="ui/shop.js"></script>
+<script src="ui/settings.js"></script>
+<script src="ui/tea.js"></script>
+<script src="ui/app.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
    and the phone can both make changes. Deleted things stay as { gone:true } so they don't come back. */
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(); else root.TeaStore = make();
-})(this, function () {
+})(/** @type {any} */ (this), function () {
   "use strict";
   const KINDS = ["teas", "custom", "mixes", "diary", "shop", "settings"];
   const ID = /^[a-z0-9][a-z0-9-]{0,79}$/, PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -18,7 +18,7 @@
   const ids = v => Array.isArray(v) ? v.filter(x => typeof x === "string" && ID.test(x)).slice(0, 4) : [];
   const ratings = v => { const out = {}; for (const [k, n] of Object.entries(v && typeof v === "object" ? v : {}).slice(0, 12)) if (str(k, 20).trim()) out[str(k, 20).trim()] = num(n, 5); return out; }; // stars per person
   const photo = v => typeof v === "string" && v.length < 400000 && PHOTO.test(v) ? v : "";
-  const date = v => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(new Date(v + "T12:00")) ? v : "";
+  const date = v => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !isNaN(+new Date(v + "T12:00")) ? v : "";
 
   const CLEAN = {
     teas: r => ({ counted:!!r.counted, boxes:num(r.boxes), loose:num(r.loose), fav:!!r.fav, rating:num(r.rating, 5), ratings:ratings(r.ratings), notes:str(r.notes, 2000),
@@ -37,8 +37,10 @@
   };
 
   const empty = () => Object.fromEntries(KINDS.map(k => [k, {}]));
-  function clean(d) {
-    const out = empty(), limit = Date.now() + 60000; // a wrong clock must not make a record win forever
+  /* limit: the latest time a change may have. A wrong clock must not make a record win forever, so the PC never takes one from the future.
+     A phone passes Infinity for what the PC sent: if the phone's own clock is slow, cutting those times would make its next change look older than it is. */
+  function clean(d, limit = Date.now() + 60000) {
+    const out = empty();
     if (!d || typeof d !== "object") return out;
     if (Array.isArray(d.avoid) && !d.settings) d = { ...d, settings:{ main:{ avoid:d.avoid, m:1 } } }; // version 1.0 files
     for (const k of KINDS) for (const [id, r] of Object.entries(d[k] && typeof d[k] === "object" ? d[k] : {})) {

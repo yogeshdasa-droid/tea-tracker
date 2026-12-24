@@ -2,7 +2,7 @@
 const assert = require("assert"), path = require("path"), S = require("../store.js"), phone = require("../phone-server.js"), backup = require("../backup.js"), fs = require("fs"), os = require("os");
 const now = Date.now();
 // version 1.0 data still loads
-let v1 = S.clean({ teas:{ "yogi-rose":{ counted:true, boxes:0, loose:2, notes:"hi", rating:4, fav:true, last:5 } }, avoid:["caffeine", "pennyroyal"] });
+const v1 = S.clean({ teas:{ "yogi-rose":{ counted:true, boxes:0, loose:2, notes:"hi", rating:4, fav:true, last:5 } }, avoid:["caffeine", "pennyroyal"] });
 assert.equal(v1.teas["yogi-rose"].loose, 2); assert.equal(v1.teas["yogi-rose"].best, null); assert.deepEqual(v1.settings.main.avoid, ["caffeine"]);
 // newest wins, in any order; deleted things stay deleted
 const rec = (loose, m) => S.clean({ teas:{ a:{ counted:true, loose, m } } }), a = rec(1, 10), b = rec(2, 20), c = S.clean({ mixes:{ x:{ gone:true, m:30 } } });
@@ -28,13 +28,29 @@ for (let i = 1; i <= 35; i++) assert(backup.daily(dir, JSON.stringify({ teas:{},
 assert.equal(backup.list(dir).length, 30); assert.equal(backup.newest(dir).data.i, 35); assert(fs.existsSync(path.join(dir, "mine.json")));
 fs.writeFileSync(path.join(dir, `my-teas-${day(35)}.json`), "{half"); assert.equal(backup.newest(dir).day, day(34)); assert.deepEqual(backup.list(path.join(dir, "no")), []); fs.rmSync(dir, { recursive:true });
 for (const x of [null, 5, "x", [], { teas:[1, null] }]) S.clean(x);
+// a phone whose clock is five minutes slow: its change is still the newest, on the phone and on the PC
+{
+  const pc = S.clean({ teas:{ a:{ counted:true, loose:9, m:now } } }), slow = now - 3e5, onPhone = S.clean(pc, Infinity); assert.equal(onPhone.teas.a.m, now); assert(S.clean(pc, slow + 6e4).teas.a.m < now);
+  const edit = S.clean({ teas:{ a:{ ...onPhone.teas.a, loose:8, m:Math.max(slow, onPhone.teas.a.m + 1) } } }); assert(S.merge(pc, edit)); assert.equal(pc.teas.a.loose, 8);
+}
+// before loading a backup: ten copies kept, and never counted as a daily one
+const safe = fs.mkdtempSync(path.join(os.tmpdir(), "tea-")); backup.daily(safe, "{}", day(1)); for (let i = 0; i < 12; i++) backup.beforeLoading(safe, "{}", new Date(now + i * 1000));
+assert.equal(fs.readdirSync(safe).filter(f => f.startsWith("before-loading-")).length, 10); assert.deepEqual(backup.list(safe), [day(1)]); fs.rmSync(safe, { recursive:true });
 (async () => {
-  const store = S.empty(), key = "a".repeat(32); let rev = 1;
-  const srv = await phone.start({ root:path.join(__dirname, ".."), port:0, key, getStore:() => store, getRev:() => rev, apply:p => { if (S.merge(store, S.clean(p))) rev++; } });
+  const store = S.empty(), key = "a".repeat(32); let rev = 1, blocked = false;
+  const srv = await phone.start({ root:path.join(__dirname, ".."), port:0, key, getStore:() => store, getRev:() => rev, apply:p => { if (blocked) throw Error("busy"); if (S.merge(store, S.clean(p))) rev++; } });
   const u = "http://127.0.0.1:" + srv.address().port, get = (p, h) => fetch(u + p, { headers:h }).then(r => r.status), h = { "X-Tea-Key":key };
-  assert.deepEqual(await Promise.all([get("/"), get("/app.js"), get("/store.js"), get("/product-images/qi-white.jpg"), get("/main.js"), get("/package.json"), get("/..%2fpackage.json"), get("/images/../main.js"), get("/rev"), get("/rev", { "X-Tea-Key":"b".repeat(32) }), get("/rev", h)]), [200,200,200,200,404,404,404,404,403,403,200]);
+  assert.deepEqual(await Promise.all([get("/"), get("/ui/app.js"), get("/store.js"), get("/product-images/qi-white.jpg"), get("/main.js"), get("/package.json"), get("/..%2fpackage.json"), get("/images/../main.js"), get("/data-file.js"), get("/ui/tsconfig.json"), get("/rev"), get("/rev", { "X-Tea-Key":"b".repeat(32) }), get("/rev", h)]), [200,200,200,200,404,404,404,404,404,404,403,403,200]);
   const post = (body, head) => fetch(u + "/sync", { method:"POST", headers:head, body });
   assert.equal((await post("{}", {})).status, 403); assert.equal((await post("nope", h)).status, 400);
   const d = await (await post(JSON.stringify({ teas:{ a:{ counted:true, loose:4, m:now } } }), h)).json(); assert.equal(d.store.teas.a.loose, 4); assert.equal(d.rev, 2);
+  // everything the page asks for is served to the phone and packed into the installer
+  const root = path.join(__dirname, ".."), wants = [...fs.readFileSync(path.join(root, "index.html"), "utf8").matchAll(/(?:src|href)="([a-z][^":]*)"/g)].map(m => m[1]), packed = require("../package.json").build.files;
+  assert(wants.length > 12); for (const f of wants) { assert.equal(await get("/" + f), 200, f); assert(packed.some(p => path.matchesGlob(f, p)), f + " is not packed"); }
+  for (const m of fs.readFileSync(path.join(root, "main.js"), "utf8").matchAll(/require\("\.\/(.+?)"\)/g)) assert(packed.includes(m[1]), m[1] + " is not packed");
+  // a second visit downloads nothing again
+  const first = await fetch(u + "/data/birds.js"), tag = first.headers.get("etag"); assert(tag); assert.equal(await get("/data/birds.js", { "If-None-Match":tag }), 304); assert.equal(await get("/data/teas.js", { "If-None-Match":tag }), 200);
+  // the PC can't write: the phone hears about it, keeps its change, and sending it again works
+  blocked = true; const later = JSON.stringify({ teas:{ a:{ counted:true, loose:3, m:now + 5 } } }); assert.equal((await post(later, h)).status, 503); blocked = false; assert.equal((await post(later, h)).status, 200);
   srv.close(); srv.closeAllConnections(); console.log("Store and phone server: all good");
 })().catch(e => { console.error(e); process.exit(1); });

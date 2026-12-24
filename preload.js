@@ -3,6 +3,8 @@ contextBridge.exposeInMainWorld("desktop", {
   load: () => ipcRenderer.sendSync("load-data"),
   save: (patch) => ipcRenderer.sendSync("save-data", patch),
   onStore: (fn) => ipcRenderer.on("store", (_e, store) => fn(store)),
+  onSaving: (fn) => ipcRenderer.on("saving", (_e, ok) => fn(ok)),
+  safetyCopy: () => ipcRenderer.invoke("safety-copy"),
   phone: (what) => ipcRenderer.invoke("phone", what),
   qr: (text) => ipcRenderer.invoke("qr", text),
   teaReady: () => ipcRenderer.send("tea-ready"),

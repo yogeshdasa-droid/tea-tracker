@@ -8,6 +8,7 @@ A Windows app to see the teas you have at home, pick one for the moment and mix 
 - **Shopping:** what you want to buy again; favorites that run low add themselves
 - **Settings:** what to leave out, caffeine time, who drinks tea here (each with their own ratings), backup, phone
 - Closing the window keeps it running next to the clock, so the timer and phone keep working (you can switch that off)
+- Shortcuts: Ctrl+1 to Ctrl+4 for the tabs, Ctrl+F to search the shelf, Ctrl and + or − for the size
 - Best-before dates typed as they are on the pack, a brewing timer with real birds singing, your own teas and your own mixes
 - **Phone:** use it on a phone on the same Wi-Fi, by scanning a code
 
@@ -21,9 +22,16 @@ Your counts, ratings, history and notes stay on your PC, in `%APPDATA%\Tea Track
 
 ```
 npm install
-npm test
-npm run dist
+npm start           the app with its own data, in %APPDATA%\Tea Tracker (development)
+npm test            the tea list, the rules, saving, and the phone connection
+npm run test:app    opens the real app off-screen and uses it, with throwaway data
+npm run check       lint, typecheck and all tests
+npm run dist        the installer, in dist/
 ```
+
+- `main.js` is the Windows side: window, tray, updates, phone. `data-file.js` reads and writes the saved data, `backup.js` keeps the copies.
+- `store.js` is the shape of the saved data and how the PC and the phone are joined. `logic.js` has the rules (bags, dates, brewing times, what to leave out).
+- `ui/` draws the screens, one file each. They are plain scripts that share their names, loaded in the order of `index.html`.
 
 To release: `npm version patch`, then `git push --follow-tags`. GitHub Actions builds the installer and publishes it.
 

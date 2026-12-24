@@ -297,7 +297,7 @@ window.CAUTIONS = [
   { match:/red clover/i, text:"Red clover: avoid with blood thinners, hormone-sensitive conditions or pregnancy." },
   { match:/nettle|birch|ortiga/i, text:"Nettle and birch are mild diuretics. Check first if you have kidney problems or take blood pressure medicine." },
   { match:/chamomile|camomile|manzanilla|camomila|yarrow|dandelion|artichoke|milk thistle|burdock/i, text:"Daisy family plants: avoid if you are allergic to ragweed, daisies or chamomile." },
-  { match:/lion[’\']?s mane/i, text:"Contains mushroom, so avoid it with a mushroom allergy." }
+  { match:/lion[’']?s mane/i, text:"Contains mushroom, so avoid it with a mushroom allergy." }
 ];
 
 /* Hand-written mixes. Each tea is one bag unless n says otherwise. */

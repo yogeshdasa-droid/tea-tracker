@@ -21,4 +21,13 @@ function newest(dir) {
   for (const day of list(dir)) try { const data = JSON.parse(fs.readFileSync(file(dir, day), "utf8")); if (data && data.teas) return { day, data }; } catch {}
   return null;
 }
-module.exports = { daily, list, newest };
+/* How it was just before a backup is loaded over it. The last ten are kept; they have their own name, so they never push out a daily copy. */
+const BEFORE = /^before-loading-[\d-]+\.json$/;
+function beforeLoading(dir, text, now = new Date(), keep = 10) {
+  fs.mkdirSync(dir, { recursive:true });
+  const name = `before-loading-${now.toISOString().slice(0, 23).replace(/\D/g, "-")}.json`;
+  fs.writeFileSync(path.join(dir, name), text, "utf8");
+  for (const old of fs.readdirSync(dir).filter(f => BEFORE.test(f)).sort().reverse().slice(keep)) try { fs.unlinkSync(path.join(dir, old)); } catch {}
+  return true;
+}
+module.exports = { daily, list, newest, beforeLoading };

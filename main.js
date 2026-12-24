@@ -1,55 +1,30 @@
 "use strict";
-const { app, BrowserWindow, ipcMain, shell, Menu, Tray, Notification, nativeImage } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, Notification, nativeImage, screen, session } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), QRCode = require("qrcode");
-const TeaStore = require("./store.js"), phone = require("./phone-server.js"), backup = require("./backup.js");
+const phone = require("./phone-server.js"), backup = require("./backup.js"), { openData, writeSafely } = require("./data-file.js");
 
+/* Only the installed app touches the real data. "npm start" has its own folder, and the tests bring theirs. */
+const testData = process.env.TEA_TRACKER_DATA;
+if (testData) app.setPath("userData", path.resolve(testData));
+else if (!app.isPackaged) app.setPath("userData", path.join(app.getPath("appData"), "Tea Tracker (development)"));
+
+/** @type {import("electron").BrowserWindow | undefined} */
 let win;
 const inData = (name) => path.join(app.getPath("userData"), name);
 const tell = (what, info) => { if (win && !win.isDestroyed()) win.webContents.send(what, info); };
-function writeSafely(file, text) { // write next to it, then swap, so a crash never leaves half a file
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file + ".tmp", text, "utf8");
-  fs.renameSync(file + ".tmp", file);
-}
 
 // ---------- counts, diary, mixes, own teas: %APPDATA%\Tea Tracker\my-teas.json ----------
-let store, rev = Date.now(), restored = "";
 const backups = () => inData("backups"), today = () => new Date().toLocaleDateString("sv");
-function readPatiently(file) { // another program (a virus scanner, a sync tool) can hold the file for a moment
-  for (let i = 0; ; i++) try { return fs.readFileSync(file, "utf8"); } catch (err) { if (err.code === "ENOENT" || i >= 15) throw err; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); }
-}
-function loadStore() {
-  const file = inData("my-teas.json");
-  try {
-    const raw = JSON.parse(readPatiently(file));
-    if (!raw || typeof raw !== "object") throw new SyntaxError("not our data");
-    if (!raw.settings && !fs.existsSync(inData("my-teas.version-1.json"))) fs.copyFileSync(file, inData("my-teas.version-1.json"));
-    store = TeaStore.clean(raw);
-  } catch (err) {
-    if (err.code !== "ENOENT") { try { fs.copyFileSync(file, file + ".damaged-" + Date.now()); } catch {} } // keep what is there, and go on with the newest daily copy
-    const last = err.code !== "ENOENT" && backup.newest(backups()); restored = last ? last.day : "";
-    store = last ? TeaStore.clean(last.data) : TeaStore.empty();
-    if (last && err instanceof SyntaxError) try { writeSafely(file, JSON.stringify(store)); } catch {}
-  }
-}
-function backupToday() { // how it was at the start of the day
-  if (!Object.keys(store.teas).length && !Object.keys(store.diary).length) return;
-  try { backup.daily(backups(), JSON.stringify(store), today()); } catch {}
-}
-function apply(patch) {
-  const next = structuredClone(store);
-  if (!TeaStore.merge(next, TeaStore.clean(patch))) return false;
-  writeSafely(inData("my-teas.json"), JSON.stringify(next));
-  store = next; rev++;
-  return true;
-}
-ipcMain.on("load-data", (e) => { e.returnValue = store; });
-ipcMain.on("save-data", (e, patch) => { try { apply(patch); e.returnValue = true; } catch { e.returnValue = false; } });
+const data = openData({ file: inData("my-teas.json"), backups: backups(), onChange: (store) => tell("store", store), onSaving: (ok) => tell("saving", ok) });
+const backupToday = () => data.dailyCopy(today()); // how it was at the start of the day
+ipcMain.on("load-data", (e) => { e.returnValue = data.store; });
+ipcMain.on("save-data", (e, patch) => { try { e.returnValue = data.apply(patch).saved; } catch { e.returnValue = false; } });
+ipcMain.handle("safety-copy", () => data.safetyCopy());
 
 // ---------- keep running next to the clock ----------
 let tray = null, quitting = false;
-const ownSettings = () => { let s = {}; try { s = JSON.parse(fs.readFileSync(inData("window.json"), "utf8")) || {}; } catch {} return { keepRunning: s.keepRunning !== false, told: !!s.told }; };
+const ownSettings = () => { let s = {}; try { s = JSON.parse(fs.readFileSync(inData("window.json"), "utf8")) || {}; } catch {} return { keepRunning: s.keepRunning !== false, told: !!s.told, place: s.place || null }; };
 const saveOwn = (change) => { try { writeSafely(inData("window.json"), JSON.stringify({ ...ownSettings(), ...change })); } catch {} };
 function showWindow() {
   if (!win || win.isDestroyed()) return createWindow();
@@ -69,6 +44,7 @@ function setTray() {
   ]));
 }
 function closing(e) { // the X hides the window; Quit, updates and Windows shutting down really close it
+  keepPlace();
   if (quitting || !tray) return;
   e.preventDefault(); win.hide();
   if (!ownSettings().told) { saveOwn({ told: true }); if (Notification.isSupported()) new Notification({ title: "Tea Tracker is still running", body: "The timer and your phone keep working. Right-click the cup next to the clock to quit.", icon: path.join(__dirname, "build", "icon.png") }).show(); }
@@ -87,7 +63,7 @@ async function phoneOn() {
   const p = phoneSettings(); phoneError = "";
   if (server) return;
   try {
-    server = await phone.start({ root: __dirname, port: p.port, key: p.key, getStore: () => store, getRev: () => rev, apply: (patch) => { if (apply(patch)) tell("store", store); } });
+    server = await phone.start({ root: __dirname, port: p.port, key: p.key, getStore: () => data.store, getRev: () => data.rev, apply: (patch) => { const { changed, saved } = data.apply(patch); if (changed) tell("store", data.store); if (!saved) throw new Error("not on the disk yet"); } });
     writeSafely(inData("phone.json"), JSON.stringify({ ...p, on: true }));
   } catch (e) { phoneError = e.code === "EADDRINUSE" ? "Another program is using the same connection (port " + p.port + ")." : "Could not start: " + e.message; }
 }
@@ -100,7 +76,7 @@ async function phoneInfo() {
   const p = phoneSettings(), links = phone.addresses().map((ip) => `http://${ip}:${p.port}/#k=${p.key}`);
   return { on: true, links: await Promise.all(links.map(async (url) => ({ url, qr: await QRCode.toDataURL(url, { margin: 2, width: 260 }) }))) };
 }
-let phoneBusy = Promise.resolve();
+let phoneBusy = /** @type {Promise<any>} */ (Promise.resolve());
 ipcMain.handle("phone", (_e, what) => (phoneBusy = phoneBusy.catch(() => {}).then(async () => {
   if (what === "on") await phoneOn();
   if (what === "off") phoneOff(false);
@@ -114,7 +90,7 @@ let updateState = { state: "idle" };
 function sendUpdate(state, info = {}) { updateState = { state, ...info }; tell("update", updateState); if (tray) setTray(); }
 const check = () => autoUpdater.checkForUpdates().catch(() => {});
 function setupUpdates() {
-  if (!app.isPackaged) return; // updates only work in the installed app
+  if (!app.isPackaged || testData) return; // updates only work in the installed app
   autoUpdater.on("checking-for-update", () => sendUpdate("checking"));
   autoUpdater.on("update-available", (i) => sendUpdate("downloading", { version: i.version }));
   autoUpdater.on("update-not-available", () => sendUpdate("none"));
@@ -123,38 +99,59 @@ function setupUpdates() {
   check();
   setInterval(() => { if (!["ready", "downloading"].includes(updateState.state)) check(); }, 4 * 3600 * 1000);
 }
-const appInfo = () => ({ version: app.getVersion(), packaged: app.isPackaged, update: updateState, keepRunning: ownSettings().keepRunning, lastBackup: backup.list(backups())[0] || "", restored });
+const appInfo = () => ({ version: app.getVersion(), packaged: app.isPackaged, update: updateState, keepRunning: ownSettings().keepRunning, lastBackup: backup.list(backups())[0] || "", restored: data.restored, saving: !data.waiting });
 ipcMain.handle("app-info", appInfo);
 ipcMain.handle("check-updates", () => { if (app.isPackaged && !["ready", "downloading", "checking"].includes(updateState.state)) check(); });
 ipcMain.handle("install-update", () => { if (updateState.state === "ready") autoUpdater.quitAndInstall(true, true); });
 ipcMain.on("tea-ready", () => { if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true); });
 
 // ---------- window ----------
+/* The window comes back where it was, unless that screen is gone. */
+function lastPlace() {
+  const p = ownSettings().place, room = screen.getPrimaryDisplay().workArea, usual = { width: Math.min(1480, room.width - 40), height: Math.min(960, room.height - 40) };
+  if (!p || ![p.x, p.y, p.width, p.height].every(Number.isInteger) || p.width < 420 || p.height < 500) return { bounds: usual, max: false };
+  const seen = screen.getAllDisplays().some(({ workArea: a }) => p.x < a.x + a.width - 100 && p.x + p.width > a.x + 100 && p.y >= a.y - 10 && p.y < a.y + a.height - 60);
+  return { bounds: seen ? { x: p.x, y: p.y, width: p.width, height: p.height } : usual, max: !!p.max };
+}
+function keepPlace() { if (win && !win.isDestroyed()) saveOwn({ place: { ...win.getNormalBounds(), max: win.isMaximized() } }); }
+/* Without a menu bar the usual zoom keys do nothing, so they are here. */
+function zoomKeys(e, key) {
+  if (key.type !== "keyDown" || !key.control || key.alt) return;
+  const now = win.webContents.getZoomLevel(), to = ["+", "="].includes(key.key) ? now + .5 : key.key === "-" ? now - .5 : key.key === "0" ? 0 : null;
+  if (to === null) return;
+  e.preventDefault(); win.webContents.setZoomLevel(Math.min(4, Math.max(-2, to)));
+}
 const openOutside = (url) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); };
 function createWindow() {
+  const { bounds, max } = lastPlace();
   win = new BrowserWindow({
-    width: 1280, height: 900, minWidth: 420, minHeight: 500, show: false, title: "Tea Tracker",
+    ...bounds, minWidth: 420, minHeight: 500, show: false, title: "Tea Tracker",
     icon: path.join(__dirname, "build", "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, backgroundThrottling: false }, // the brewing timer must be on time when minimised
   });
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => { if (max) win.maximize(); win.show(); });
   win.on("focus", () => win.flashFrame(false));
   win.on("close", closing);
   win.on("query-session-end", () => { quitting = true; }); win.on("session-end", () => { quitting = true; });
+  win.webContents.on("before-input-event", zoomKeys);
   win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.loadFile("index.html");
+  win.loadFile(path.join(__dirname, "index.html"));
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", showWindow);
   app.on("before-quit", () => { quitting = true; });
+  app.on("will-quit", () => data.flush());
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     app.setAppUserModelId("com.yogeshdasa.teatracker");
     Menu.setApplicationMenu(null);
-    loadStore(); backupToday(); setInterval(backupToday, 3600 * 1000);
+    const wanted = ["notifications", "clipboard-sanitized-write"]; // the app needs nothing else, so nothing else is given
+    session.defaultSession.setPermissionRequestHandler((_c, what, answer) => answer(wanted.includes(what)));
+    session.defaultSession.setPermissionCheckHandler((_c, what) => wanted.includes(what));
+    data.load(); backupToday(); setInterval(backupToday, 3600 * 1000);
     if (phoneSettings().on) phoneBusy = phoneOn();
     createWindow();
     setTray();
